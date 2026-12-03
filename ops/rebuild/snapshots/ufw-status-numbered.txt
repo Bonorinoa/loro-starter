@@ -1,23 +1,14 @@
+# Dark-Mode UFW rules (Nov 2026+ default — zero public inbound ports)
+# Apply ONLY after Tailscale is active and SSH over 100.x.y.z is verified.
+# Keep your VPS provider's web console as the break-glass path.
+
 Status: active
 
      To                         Action      From
      --                         ------      ----
-[ 1] 22/tcp                     ALLOW IN    Anywhere                   # SSH
-[ 2] 80/tcp                     ALLOW IN    Anywhere                   # HTTP (Caddy ACME)
-[ 3] 443/tcp                    ALLOW IN    Anywhere                   # HTTPS / LiveKit wss
-[ 4] 7881/tcp                   ALLOW IN    Anywhere                   # LiveKit TCP fallback
-[ 5] 3478/udp                   ALLOW IN    Anywhere                   # LiveKit STUN/TURN
-[ 6] 50000:60000/udp            ALLOW IN    Anywhere                   # LiveKit RTC media
-[ 7] 5060/udp                   ALLOW IN    Anywhere                   # SIP signaling
-[ 8] 5060/tcp                   ALLOW IN    Anywhere                   # SIP signaling TCP
-[ 9] 10000:20000/udp            ALLOW IN    Anywhere                   # SIP RTP media
-[10] 22/tcp (v6)                ALLOW IN    Anywhere (v6)              # SSH
-[11] 80/tcp (v6)                ALLOW IN    Anywhere (v6)              # HTTP (Caddy ACME)
-[12] 443/tcp (v6)               ALLOW IN    Anywhere (v6)              # HTTPS / LiveKit wss
-[13] 7881/tcp (v6)              ALLOW IN    Anywhere (v6)              # LiveKit TCP fallback
-[14] 3478/udp (v6)              ALLOW IN    Anywhere (v6)              # LiveKit STUN/TURN
-[15] 50000:60000/udp (v6)       ALLOW IN    Anywhere (v6)              # LiveKit RTC media
-[16] 5060/udp (v6)              ALLOW IN    Anywhere (v6)              # SIP signaling
-[17] 5060/tcp (v6)              ALLOW IN    Anywhere (v6)              # SIP signaling TCP
-[18] 10000:20000/udp (v6)       ALLOW IN    Anywhere (v6)              # SIP RTP media
+[ 1] Anywhere on tailscale0     ALLOW IN    Anywhere                   # Tailnet-only access (SSH, HTTPS via tailscale serve)
+[ 2] Anywhere (v6) on tailscale0 ALLOW IN   Anywhere (v6)              # Tailnet-only access (IPv6)
 
+# Default policies: deny (incoming), allow (outgoing), disabled (routed)
+# Legacy v1.0 PSTN/LiveKit/Caddy public ports (22, 80, 443, 5060, 7881, 3478/udp, 10000:20000/udp, 50000:60000/udp)
+# are intentionally closed in Dark Mode.

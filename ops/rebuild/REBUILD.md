@@ -1,114 +1,74 @@
-# REBUILD — Loro / Personal Parrot VPS from git + the backup bundle
+# REBUILD — Loro Dark-Mode VPS from Git + Encrypted Backup
 
-Captured from the reference deployment (a 4 GB / 2 vCPU VPS, Ubuntu 24.04.4, kernel
-6.8.0-147, 2 vCPU / 3.8 GB / 2 GB swapfile). Everything in this directory is a copy of what ran that day, with
-secrets replaced by `${PLACEHOLDER}` names. Values live only in the age bundle and in the `.env` files on the
-box. Re-check the date before trusting a file: run the diff in step 13.
+Captured from the reference deployment (Ubuntu 24.04 LTS; 2 vCPU / 4 GB RAM CX23 floor, or 4 vCPU / 8 GB RAM ARM CAX21 recommended for local CPU OCR/embeddings/TTS). Secrets are replaced by `${PLACEHOLDER}` tokens; real values live only in your encrypted `age` backup bundle and mode-`600` `.env` files on the VPS.
 
-Time to rebuild if nothing surprising happens: about 90 minutes, mostly waiting for apt and pip.
+> **Dark-Mode Default (Nov 2026+):** Public PSTN/LiveKit SIP and public Caddy web endpoints are **retired** from the default build. The hub exposes **zero public inbound ports** — all surfaces (`parrot-ptt`, observability, SSH) are reached exclusively over Tailscale. Legacy LiveKit/SIP/Caddy configs remain in `ops/rebuild/{caddy,livekit}/` strictly as archived reference for builders who explicitly require a PSTN phone line.
 
-## What you need before you start
+---
 
-1. A fresh Ubuntu 24.04 server with a public IPv4 and a `parrot` user (uid 1000, in groups `sudo docker users`;
-   NOPASSWD sudo is how it is today; redis dump is read with `sudo cat`). Same `ssh-ed25519` owner key first in
-   `~parrot/.ssh/authorized_keys` — **the backup recipient is "the first ssh-ed25519 line", so order matters**.
-2. The latest `parrot-backup-*.age` (the Mac pulls them off the VPS; see `docs/18` §6) and the owner's private SSH key
-   (`age -d -i ~/.ssh/<owner key>`). Without the key the bundle is unreadable by design.
-3. DNS (Porkbun): `parrot.example.com` and `dash.example.com` → the server IP (both A records
-   pointed at the same address on 2026-10-22). Twilio Elastic SIP trunk origination URI
-   `sip:parrot.example.com:5060` (console-side; not in this repo).
-4. This repo (`main` or the release tag).
+## What You Need Before Starting
 
-## What the bundle holds (`agent/backup_nightly.sh`)
+1. A fresh Ubuntu 24.04 VPS with a non-root service user (e.g. `parrot`) and your `ssh-ed25519` owner key first in `~parrot/.ssh/authorized_keys` (if using the `age` SSH-key backup script, the first `ssh-ed25519` line is the backup recipient).
+2. Your latest encrypted `parrot-backup-*.tar.gz.age` bundle (if restoring) and your private SSH key (`age -d -i ~/.ssh/<owner-key>`).
+3. A Tailscale account with passkey/hardware 2FA enabled on your identity provider, ready to join the hub and enable **Tailnet Lock**.
+4. A hard monthly spend cap set on your open-weight ZDR API key before turn 1.
 
-Top level: `memory.db`, `dot-env` (= `/home/parrot/parrot/.env`), `livekit.yaml`, `sip.yaml` (with real secrets),
-`redis-dump.rdb`, `telemetry.jsonl`.
-`hermes/` (= `~/.hermes`) and `hermes-profile-gaston/` (= `~/.hermes/profiles/gaston`): `config.yaml`, `SOUL.md`,
-`profile.yaml`, `.env`, `auth.json`, `state.db`, `memories/`, `skills/`, `plugins/`, `cron/`, `price-watches/`.
-Excluded on purpose: caches, logs, venvs, `hermes-agent/`, `.curator_backups/`.
+---
 
-**Not in the bundle (gaps — recreate or accept loss):** `~/dashboard/.env` (Twilio SID/token, dashboard logins,
-Deepgram management key: re-issue or re-enter), `~/dashboard/feedback.jsonl`, `~/dashboard/BROTHER_LOGIN.txt`,
-`~/parrot/events/` (per-call event logs), `~/parrot/inbox/`, `~/.hermes/kanban.db`, the `parrot-*.bak` rollback files.
+## What the Encrypted Backup Bundle Holds
 
-## Steps (in order; each has a check)
+- Top level: `memory.db`, `dot-env` (`/home/parrot/parrot/.env`), `redis-dump.rdb`, `telemetry.jsonl`.
+- Hermes profiles: `hermes/` (`~/.hermes`) and any isolated per-member profiles (`~/.hermes/profiles/<member>/`): `config.yaml`, `SOUL.md`, `profile.yaml`, `.env`, `state.db`, `memories/`, `skills/`, `plugins/`, `cron/`.
+- Excluded on purpose: caches, logs, venvs, upstream `hermes-agent/` checkout.
 
-1. **Base packages.** `sudo apt-get update && sudo apt-get install -y redis-server docker.io caddy age python3-venv
-   python3-pip ufw sqlite3 curl git ffmpeg ripgrep` (versions on 2026-10-22: `snapshots/versions.txt`). Caddy 2.11.4
-   comes from the Caddy apt repo, `docker` 29.x from Docker's repo — match `versions.txt` if the distro is older.
-   Install `livekit-server` 1.13.5 to `/usr/local/bin` (GitHub releases of livekit/livekit; plus `lk`,
-   `livekit-cli` if you want the CLI). *Check:* `livekit-server --version`.
-2. **Firewall first.** Apply `snapshots/ufw-status-numbered.txt`: allow 22/tcp, 80/tcp, 443/tcp, 7881/tcp, 3478/udp,
-   50000:60000/udp, 5060/udp, 5060/tcp, 10000:20000/udp (IPv4 and IPv6), default deny incoming, then `sudo ufw enable`.
-   Do **not** open 8081 / 8080 / 8090 / 7880 / 6379 (they are loopback or docker-bridge services). *Check:*
-   `sudo ufw status numbered` matches the snapshot.
-3. **Tailscale.** Follow `snapshots/tailscale.md` (interactive login as the owner; hostname `lorohost`).
-4. **Decrypt and unpack the bundle** into a private scratch dir on the new box (or on the Mac, then `scp`):
-   `age -d -i ~/.ssh/<owner_key> parrot-backup-<stamp>.tar.gz.age | tar -xz -C /home/parrot/restore`
-   (`umask 077`; delete the dir when done). *Check:* `ls /home/parrot/restore` shows the members listed above.
-5. **Repo files to `/home/parrot/parrot/`.** Copy `agent/*.py` (+ `agent/goldens/`, `agent/hermes_plugins/`,
-   `agent/backup_nightly.sh`, and later `agent/ptt_*`) from the repo. Copy `restore/dot-env` →
-   `/home/parrot/parrot/.env` (mode 600) and `restore/memory.db` → `/home/parrot/parrot/memory.db` (mode 600).
-   Copy `dashboard/app.py` → `/home/parrot/dashboard/app.py`. `.env` variable names (values not stored here):
-   `LIVEKIT_API_KEY LIVEKIT_API_SECRET REDIS_PASSWORD OPENROUTER_API_KEY PARROT_MODEL TOMTOM_API_KEY DEEPGRAM_API_KEY
-   BRAVE_API_KEY TELEGRAM_BOT_TOKEN PARROT_IDENTITY_LINKS`. Dashboard `.env`: `DASH_USER DASH_PASSWORD
-   DASH_VIEWER_USER DASH_VIEWER_PASSWORD TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN DEEPGRAM_MANAGEMENT_KEY` (recreate by hand).
-6. **Python venv.** `python3 -m venv /home/parrot/venv && /home/parrot/venv/bin/pip install -r
-   ops/rebuild/snapshots/pip-freeze-venv.txt` (exact versions as of 2026-10-22; `livekit-agents==1.7.0`).
-   *Check:* `/home/parrot/venv/bin/python -c "import livekit.agents"`.
-7. **Redis.** Merge `redis/redis.conf.effective-subset` into `/etc/redis/redis.conf` (bind `127.0.0.1 172.17.0.1`,
-   `appendonly yes`, `maxmemory 256mb`, `requirepass` = `REDIS_PASSWORD` from `.env`). Install the drop-in
-   `systemd/redis-server.service.d/10-after-docker.conf` into `/etc/systemd/system/redis-server.service.d/`
-   (without it Redis fails to bind docker0 on boot — the 2026-10-22 boot bug). Optionally restore
-   `restore/redis-dump.rdb` to `/var/lib/redis/dump.rdb` (owner `redis:redis`) **while Redis is stopped**; if you
-   skip it, step 11 recreates the SIP trunk/rule. `sudo systemctl daemon-reload && sudo systemctl enable --now docker redis-server`.
-   *Check:* `redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping` → `PONG`; `ss -ltn | grep 6379` shows only the two bind IPs.
-8. **LiveKit server.** Create `/home/parrot/livekit/` (mode 775). Take `restore/livekit.yaml` and `restore/sip.yaml`
-   (real values) — or fill `livekit/livekit.yaml` and `livekit/sip.yaml` from this directory by substituting
-   `${REDIS_PASSWORD}`, `${LIVEKIT_API_KEY}`, `${LIVEKIT_API_SECRET}` from `.env` — into that directory, mode 600.
-   Install `systemd/livekit-server.service`. *Check:* `systemctl is-active livekit-server`, `ss -ltn | grep 7880`
-   → `127.0.0.1:7880` only.
-9. **livekit-sip container** (host network, pinned image digest in `snapshots/sip-container.txt`):
-   `docker run -d --name livekit-sip --restart unless-stopped --network host
-   -v /home/parrot/livekit/sip.yaml:/sip/config.yaml livekit/sip@sha256:<digest from snapshot>`.
-   *Check:* `docker ps` shows `Up`; SIP listens on 5060.
-10. **Caddy.** Copy `caddy/Caddyfile` → `/etc/caddy/Caddyfile`, `sudo systemctl reload caddy`. Certificates are
-    issued on first request (needs ports 80/443 and the DNS from "before you start"). *Check:*
-    `curl -sI https://parrot.example.com/ | head -1` (any HTTP status = TLS works).
-11. **Parrot units.** Copy `systemd/parrot-*.service`, `parrot-backup.timer` and the drop-ins
-    (`parrot-agent.service.d/{limits,umask}.conf`, `parrot-memory-worker.service.d/umask.conf`) into
-    `/etc/systemd/system/`. `sudo systemctl daemon-reload && sudo systemctl enable --now parrot-agent
-    parrot-memory-worker parrot-dashboard parrot-telegram parrot-backup.timer parrot-sip-bootstrap`.
-    *Check:* `journalctl -u parrot-agent -n 30 | grep "registered worker"` within ~20 s; the worker health server is on
-    `127.0.0.1:8081` once the C1 bind change (`WorkerOptions(host="127.0.0.1")`) is deployed, otherwise `0.0.0.0:8081`.
-    Known quirk on 2026-10-22: `parrot-sip-bootstrap.service` showed `failed` while calls still worked; read its
-    journal before assuming the trunk is healthy (`lk sip inbound list`).
-12. **Hermes gateway (user unit, linger on).** `sudo loginctl enable-linger parrot`. Install the Hermes Agent
-    (v0.21.0 on 2026-10-22, upstream `NousResearch/hermes-agent`, running checkout `63279301` = upstream `ee445299`
-    **plus one carried local commit** — a fresh clone of upstream will not have that commit) into
-    `~/.hermes/hermes-agent` with its own venv. Restore `restore/hermes/*` → `~/.hermes/` and
-    `restore/hermes-profile-gaston/*` → `~/.hermes/profiles/gaston/` (modes: dirs 700, secrets 600). Copy
-    `systemd-user/hermes-gateway.service` → `~/.config/systemd/user/`, then `systemctl --user daemon-reload &&
-    systemctl --user enable --now hermes-gateway`. *Check:* `systemctl --user is-active hermes-gateway`; Gaston's
-    Orbea cron job appears in `~/.hermes/profiles/gaston/cron/jobs.json`.
-13. **Acceptance.** Run the live self-test (`agent/live_selftest.py`), place one real call, send one Telegram message.
-    Then re-diff this directory against the new box:
-    `for f in $(cd ops/rebuild/systemd && ls *.service *.timer); do diff <(ssh lorohost cat /etc/systemd/system/$f) ops/rebuild/systemd/$f; done`.
+---
 
-## Facts a rebuilder would otherwise trip on
+## Dark-Mode Rebuild Steps (In Order — Do Not Skip Checks)
 
-- Nightly bundle = `parrot-backup.timer` 09:00 UTC → `/home/parrot/backups/parrot-backup-<UTC>.tar.gz.age`, 7 kept.
-  Dry-run (no encryption, prints the member list): `BACKUP_DRY_RUN=1 /home/parrot/parrot/backup_nightly.sh`.
-  Test run to another path: `BACKUP_OUT=~/staging/x/test.tar.gz.age /home/parrot/parrot/backup_nightly.sh`.
-- Caddy proxies **public** `https://parrot…/health*` to the worker health server on `localhost:8081` (returns 404 today),
-  and the dashboard on `localhost:8090` is public behind its own login. The raw ports are firewalled; loopback-only
-  binding (`host="127.0.0.1"`) does not affect Caddy because it talks to `localhost`.
-- `livekit-sip` health listens on `*:8080` (firewalled).
-- No user crontab on the VPS (`snapshots/crontab-parrot.txt`); no `tailscale serve` yet (C3 adds it).
-- `parrot-backup` also depends on `age`, `redis-cli` and passwordless `sudo cat /var/lib/redis/dump.rdb`.
+1. **Base packages.**
+   `sudo apt-get update && sudo apt-get install -y redis-server age python3-venv ufw sqlite3 curl git ffmpeg ripgrep`
+   *(Install `docker.io` only if you plan to run sandboxed containers or legacy SIP.)*
+2. **Join Tailscale first.**
+   Follow `snapshots/tailscale.md` (`curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up --hostname=loro-hub`). Approve in the Tailscale console and confirm SSH works over the Tailscale IP (`100.x.y.z`) before closing public port 22.
+3. **Lock the firewall to Dark Mode (zero public ports).**
+   Apply `snapshots/ufw-status-numbered.txt`:
+   ```bash
+   sudo ufw default deny incoming
+   sudo ufw default allow outgoing
+   sudo ufw allow in on tailscale0
+   sudo ufw --force enable
+   ```
+   Keep your VPS provider's web console as the break-glass path. *Check:* from an external machine off the tailnet, probing TCP `{22, 80, 443}` must show **all closed**.
+4. **Decrypt and unpack backup (if restoring).**
+   `umask 077 && age -d -i ~/.ssh/<owner-key> parrot-backup-<stamp>.tar.gz.age | tar -xz -C /home/parrot/restore`
+   Delete `/home/parrot/restore` once copied.
+5. **Secrets & environment.**
+   Populate `/home/parrot/parrot/.env` from `.env.example` (mode `600`). Never copy secrets back to your laptop or commit them.
+6. **Redis (loopback only).**
+   Merge `redis/redis.conf.effective-subset` into `/etc/redis/redis.conf` (`bind 127.0.0.1`, `appendonly yes`, `maxmemory 256mb`, `requirepass` from `.env`). If you also bind a Docker bridge IP, install `systemd/redis-server.service.d/10-after-docker.conf` (`After=docker.service`) so Redis survives reboots. *Check:* `redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping` → `PONG`; `ss -ltn | grep 6379` shows loopback only.
+7. **Unified Hermes Agent (user unit, linger on).**
+   `sudo loginctl enable-linger parrot`. Install upstream `NousResearch/hermes-agent` into `~/.hermes/hermes-agent` with its own virtualenv. Configure isolated per-user profiles (`~/.hermes/profiles/<user>/`), enable `redact_secrets` and `redact_pii`, disable autonomous `skill_manage` and host shell tools on shared/voice profiles, and pin your ZDR `provider.only` allowlist with `allow_fallbacks: false`. Install `systemd-user/hermes-gateway.service` → `~/.config/systemd/user/` and enable it. *Check:* `systemctl --user is-active hermes-gateway`.
+8. **Push-to-Talk PWA + Tailscale Serve (never Funnel).**
+   Bind the PTT server strictly to `127.0.0.1:8095` (`MemoryMax=400M`) and expose it over the tailnet only:
+   `sudo tailscale serve --bg --https=443 http://127.0.0.1:8095`
+   *Check:* `tailscale serve status` shows tailnet-only (no Funnel); a forged `Tailscale-User-Login` header is stripped/rejected.
+9. **Backup timer & off-box encrypted pull.**
+   Install `systemd/parrot-backup.service` and `systemd/parrot-backup.timer` (09:00 UTC daily, 7 kept). *Check:* run a dry-run and decrypt one test file to prove recoverability.
+10. **Optional zero-secret compute spoke.**
+    If adding a home GPU/CPU machine, run `ops/compute/setup-compute.sh` on that box and point `COMPUTE_SPOKE_URL` on the hub to its Tailscale IP with a ≤ 1.5 s failover timeout.
 
-## Secret hygiene for this directory
+---
 
-`ops/rebuild/scan_secrets.sh` (patterns are in the script, not here, so this file does not match itself) greps every
-file for key-shaped strings after stripping `${PLACEHOLDER}` tokens and public docker image digests. It must print
-nothing and exit 0 before any commit under `ops/`. `pip-freeze-venv.txt` is excluded (package pins only).
+## Archived Reference: Legacy PSTN / LiveKit / Caddy
+
+The original v1.0 / v2.0.1 build also ran `livekit-server`, a pinned `livekit/sip` Docker container, Twilio Elastic SIP, and public `caddy`. Those configs are preserved in `ops/rebuild/{caddy,livekit,systemd}/` solely for reference. They require opening public ports (`80/443/7881/3478/5060/10000-20000/50000-60000`) and are **disabled by default** in Dark-Mode v2.
+
+---
+
+## Secret Hygiene
+
+Before any commit under `ops/`:
+```bash
+bash ops/rebuild/scan_secrets.sh
+```
+It must print nothing and exit `0`.

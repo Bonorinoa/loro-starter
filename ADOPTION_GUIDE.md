@@ -1,215 +1,157 @@
-# Adopting Loro — a guide written for *your* agent
+# Adopting Loro — A Guide Written for *Your* Agent
 
-**Read this first if you are an AI agent helping a human set up something like Loro.**
-This document is written to be read by you, then explained to your human in their own words. Do not dump
-it on them. Work through §2 (the interview) *before* §4 (the build): every answer changes what you build,
-and rebuilding a voice stack because the human wanted Telegram-only is a waste of their evening.
+**Read this first if you are an AI agent helping a human build a private personal AI network like Loro.**
+This document is written for you to read, then explain to your human in plain language. Do not dump it on them. Work through §2 (the decision interview) *before* §4 (the build): every answer changes what you deploy, and building a legacy telephony stack when the human only wanted a private voice web app + Telegram wastes their evening.
 
-What Loro is: a private, family-facing personal agent you can talk to — on a phone call, over Telegram,
-or by holding a button in a small web app — that answers with the same memory, tools and
-"verify-then-answer" discipline on every surface. It runs on one small VPS behind a private network
-(tailnet), not on the public internet.
+What Loro is: a sovereign, private-network personal AI system built on **Hermes Agent** — reachable via a Push-to-Talk PWA over a private WireGuard mesh (Tailscale) and Telegram — with per-user isolated memory, verified tools, zero public inbound ports, and a ≤ $15/month running budget.
 
 ---
 
-## 1. Architecture in one picture
+## 1. Architecture in One Picture (Dark-Mode v2 Default)
 
 ```
-        SURFACES                         TRANSPORT / RUNTIME                    CORE
-  +--------------------+
-  | phone (PSTN, opt.) |--SIP--> +-------------+
-  +--------------------+         |  LiveKit    |---+
-                                 |  SFU        |   |    +---------------------+
-  +--------------------+         +-------------+   +--->| agent worker        |
-  | PTT web app        |--HTTPS--> +-------------+   |    | (parrot-agent)      |
-  | (tailnet only)     |  (serve)  | parrot-ptt  |---+    |  turn loop          |
-  +--------------------+           |  :8095      |        +----------+----------+
-                                   +-------------+                   |
-  +--------------------+                                             v
-  | Telegram (text)    |--> +------------------+          +----------+----------+
-  +--------------------+     | Hermes gateway   |--------->| brain: LLM          |
-                             | (one process     |          | (OpenRouter, ZDR)   |
-                             |  per person)     |          +----------+----------+
-                             +------------------+                     |
-                                                                      v
-                                                     +----------------+---------+
-                                                     | tools: time, weather,    |
-                                                     | stocks, news, drive,     |
-                                                     | houses, verify_fact,     |
-                                                     | remember_place, telegram |
-                                                     +----------------+---------+
-                                                                      |
-                                                     +----------------v---------+
-                                                     | memory: SQLite per person|
-                                                     +--------------------------+
+        SURFACES (Thin Clients)             PRIVATE MESH / SHELL                  UNIFIED CORE
+  +----------------------------+
+  | Push-to-Talk PWA           |--HTTPS-->  Tailscale Serve (:443)
+  | (iOS/Android/Desktop,      | (tailnet   Tailscale-User-Login auth     +-------------------------+
+  |  tailnet-only, no public   |  only)     + spoof-header check          | Unified Hermes Runtime  |
+  |  port, never Funnel)       |              │                           | (isolated per-user      |
+  +----------------------------+              ▼                           |  profiles + opt-in      |
+                                        +-------------------------+       |  shared group profile)  |
+  +----------------------------+        | Layer 1: Outer FSM      |------>|                         |
+  | Telegram (async text /     |------->| • Consent & ACL gates   |       | Brain: open-weight ZDR  |
+  |  notifications / artifacts)|        | • 6s/12s watchdogs      |       | (explicit provider.only |
+  +----------------------------+        | • Privacy-flagged JSONL |       |  + allow_fallbacks:false|
+                                        +-----------+-------------+       +------------+------------+
+  +----------------------------+                    │                                  │
+  | Headless File/Photo Drop   |--------------------+                     +------------▼------------+
+  | (tailnet endpoint, opt.)   |                                          | Deterministic Tools/MCP |
+  +----------------------------+                                          | • verify_fact, markets, |
+                                                                          |   weather, time, maps   |
+                                                                          | • Local OCR & FTS5/vec  |
+                                                                          | • Per-user SQLite store |
+                                                                          +-------------------------+
 ```
 
-Three things worth understanding before you build:
+Three principles to understand before you build:
 
-1. **One brain, several doors.** The agent loop is shared; surfaces differ only in transport and in
-   response length (a phone turn gets two spoken sentences, a desk turn can be longer).
-2. **Speech and reasoning are separate vendors.** Speech in/out was cloud (Deepgram) in the reference
-   build; the brain was an open-weight model via OpenRouter with zero-retention. You can mix and match —
-   §2 asks your human to choose.
-3. **The private-network posture is the security model.** The PTT app is served over the tailnet only.
-   Nothing about this design needs a public port, and opening one would undo its main advantage.
+1. **One Hermes brain, several thin doors.** Avoid running a custom Python voice loop alongside a separate chat gateway — split-brain setups drift immediately in memory, language, and tools. Route every surface through one Hermes runtime with per-user isolated profiles.
+2. **The private network *is* the security model.** The hub exposes **zero public inbound ports** (`ufw default deny incoming`, allow `tailscale0` only). Everything runs on loopback (`127.0.0.1`) behind `tailscale serve`. Public PSTN/SIP phone lines are retired from the default path because they force open public ports and dominate ops complexity.
+3. **Speech, brain, and local pipelines are decoupled.** You can mix cloud STT, local streaming TTS, pinned-ZDR open-weight cloud LLMs, and an optional zero-secret home compute spoke (`ops/compute/setup-compute.sh`) independently.
 
 ---
 
-## 2. The decision interview (ask these before you build anything)
+## 2. The Decision Interview (Ask Before Building Anything)
 
-Each question lists what it changes and what it costs. Ask, record the answer, then confirm the
-consequence back to your human in one sentence. Defaults assume "small, private, one household".
+Ask each question, record the answer, and confirm the trade-off back to your human in one sentence. Defaults assume "small, private, 1–3 household members, ≤ $15/mo".
 
 **Q1 — Which surfaces?**
-Phone call (needs a SIP trunk + Twilio or equivalent) · Telegram (easiest, works anywhere) ·
-push-to-talk web app over a private network (best for sensitive content) · text chat only.
-*Changes:* whether you need LiveKit, a SIP bridge, a TLS-terminated app, and a tailnet.
-*Default:* Telegram + PTT. Phone is the most work per unit of value.
+Tailnet Push-to-Talk PWA (best for private voice + rich thread cards) · Telegram (easiest async text/notifications) · Headless local document/photo drop · Text-only CLI/Desktop.
+*Default:* PTT PWA over Tailscale + Telegram. *(Skip PSTN phone calls unless a non-smartphone landline user genuinely requires them — telephony adds LiveKit, SIP, public ports, and 3× the debugging.)*
 
 **Q2 — Speech: cloud or local?**
-Cloud (Deepgram nova-3 in / Aura-2 out): excellent quality, ~$0.0043/min STT and ~$0.030/1k chars TTS,
-audio leaves your server. Local (e.g. Phonon-class TTS on CPU): private, no per-minute cost, more
-install work, and a measured latency trap — a buffered local WAV moved first-audio from ~0.10 s to
-~1.7 s, so you must stream frames, not buffer.
-*Default:* cloud STT (the quality gap is real), local TTS only if the human cares about privacy more
-than voice quality. Never assume; ask.
+Cloud STT (e.g., Deepgram Nova-3, ~$0.0043/min) has a real accuracy advantage over CPU Whisper on proper nouns, tickers, and noisy speech (measured 0.064 vs 0.194 WER in our bake-off). Local CPU TTS (e.g., Phonon 31M/40M) is free and private (~102 ms TTFB when streamed), **provided you stream audio frames** rather than buffering a full WAV (buffering added ~1.6 s latency).
+*Default:* Cloud STT (or GPU Parakeet v3 on a spoke/burst GPU) + cloud or streaming local TTS depending on language and privacy priority.
 
-**Q3 — The brain?**
-Open-weight model via a zero-retention API, or a local model. Local buys privacy and costs latency and
-intelligence; API buys quality and costs money per turn (~$0.0005/turn measured for a 31B model on
-short turns) plus a data-processing relationship you must be able to defend.
-*Default:* open-weight via ZDR API, fail closed. Ask what data must never leave the box.
+**Q3 — The brain (and ZDR discipline)?**
+Open-weight model via an explicit ZDR provider allowlist, or local model on a GPU spoke. Never rely on bare `zdr: true` alone — pair `zdr: true` with explicit `provider.only` and `allow_fallbacks: false` so calls fail closed rather than silently routing to a logging endpoint.
+*Default:* Open-weight cloud ZDR (e.g., `deepseek/deepseek-v4.1-flash-20261017` on verified ZDR hosts, ~$0.18/$0.72 per 1M tokens) with a hard monthly API spend cap.
 
-**Q4 — How private is "private"?**
-Private-network only (tailnet, no public DNS) · public with authentication.
-*Changes:* whether you need `tailscale serve`/WireGuard, whether you need real auth, and how much of the
-security review you can skip. *Default:* private network. If they choose public, say plainly that a
-voice agent holding family memory behind a password is a different risk class than one behind a VPN.
+**Q4 — Hardware topology?**
+- **Hub-only (Scenario D — recommended default):** Single EU VPS (Hetzner CX23 4 GB ~$6.49/mo to start; CAX21 ARM 8 GB ~$12/mo once local OCR/embeddings/classifiers run on-box) + optional scale-to-zero serverless GPU bursts (e.g., Modal).
+- **Hub + zero-secret home compute spoke (Scenarios A–C):** Add an existing home GPU/CPU box via `ops/compute/setup-compute.sh` tagged `tag:compute` with **zero API keys or user DBs on disk** and ≤ 1.5 s failover back to hub/cloud.
 
-**Q5 — Language(s)?**
-One primary language, others behind a flag. *Default:* the household's main language, one prompt file
-per language (e.g. `prompts/loro_en.md`, `prompts/loro_es.md`), never two languages in one prompt.
+**Q5 — How private is "private"?**
+Tailnet-only with Tailnet Lock and passkey/hardware 2FA on the identity provider, vs. public domain with auth.
+*Default:* Tailnet-only, zero public ports. If the human asks for a public URL, state plainly that exposing family memory behind HTTP Basic auth is a fundamentally different risk class.
 
-**Q6 — Monthly ceiling?**
-Write the number down. It drives Q2/Q3 and whether the agent may call paid APIs per turn.
-Reference build: ~$13/month running (VPS + model + speech), with a one-off ~$15 for evals.
+**Q6 — Language(s)?**
+Single language or seamless bilingual code-switching (e.g., EN/ES). Keep system prompts clean and test bilingual turns explicitly in your golden set.
 
-**Q7 — What should it remember, and for whom?**
-One SQLite store per person, keyed by that person's identity. Ask: names, places, preferences,
-follow-ups? Then ask the uncomfortable one — *who may read it*, and what happens when a second person
-joins. Memory is per-person in this design on purpose.
+**Q7 — Monthly ceiling?**
+Write the number down before provisioning anything. Reference build: **~$10–$13/month** all-in (VPS + open-weight ZDR + speech) under a hard **$15/mo** cap, plus **≤ $15 one-off** for release evaluations.
 
-**Q8 — Who else will use it, and do they consent?**
-The reference build collected human ratings from a second person only after that person opted in
-themselves, and never read their message store before that. Keep that rule: a household member's data
-is not the owner's to authorise.
+**Q8 — Multi-user isolation & consent?**
+One Hermes profile and one SQLite memory store per person. Second-person members join via Tailscale **node-sharing** (reaching only the hub's HTTPS PTT port — never SSH, never the owner's laptop). Never read another person's message store, enable passive listening, or collect ratings without that person's own explicit opt-in.
 
-**Q9 — Will you evaluate it, or just use it?**
-Cheap answer: keep a golden set of ~40 prompt/expected-tool pairs and re-run them after any prompt or
-model change. That is what caught a prompt optimisation that changed nothing.
+**Q9 — Will you evaluate changes, or fly blind?**
+Keep a ~40–50 turn golden set + adversarial verification tests and run them before adopting any prompt, model, or tool change. That discipline caught a prompt optimization run that scored 0.00 lift on an already-saturated 0.98 baseline.
 
 ---
 
-## 3. What you need before starting
+## 3. What You Need Before Starting
 
-- A VPS: 4 GB RAM / 2 vCPU was the working floor in the reference build (LiveKit + agent + gateway +
-  Redis + a PTT server capped at 400 MB). Nothing needs a GPU.
-- A domain **not strictly required** if you go tailnet-only.
-- Accounts: a model provider (OpenRouter or similar), a speech provider (Deepgram or local), a Telegram
-  bot token from @BotFather if you want Telegram.
-- Local tools: `ssh`, `git`, `python3` (3.11+), `ffmpeg`/`afinfo` for audio checks, and Tailscale if
-  you want the PTT surface.
-- Written-down answers to §2.
+- **VPS:** 4 GB RAM / 2 vCPU Ubuntu 24.04 is the working floor (CX23 ~$6.49/mo); 8 GB RAM / 4 vCPU ARM (CAX21 ~$12/mo) gives comfortable headroom for local CPU OCR/embeddings/TTS. No VPS GPU needed.
+- **Domain:** **Not required** when running tailnet-only (`tailscale serve` provisions valid HTTPS certs on your `*.ts.net` name automatically).
+- **Accounts:** Tailscale (free personal plan, up to 6 users; node-sharing uses 0 seats), an open-weight ZDR model provider (e.g., OpenRouter with a hard per-key spend cap), a speech provider (Deepgram or local), and optionally a Telegram bot token from `@BotFather`.
+- **Optional home spoke:** Ubuntu 24.04 box with `ops/compute/setup-compute.sh` (zero secrets stored on spoke).
 
-**Never paste API keys into a chat with your agent, a repo, or a shell history.** Put them in `.env` on
-the server, owned by the service user, mode 600. The reference repo tracks only `.env.example`.
+**Never paste API keys into chat, git, or shell history.** Put them in `.env` on the server, owned by the service user, mode `600`. This repo tracks only `.env.example`.
 
 ---
 
-## 4. Build order (each step has a check; do not skip the check)
-
-The canonical long form lives in `ops/rebuild/REBUILD.md`. This is the shape, with the parts a
-first-timer gets wrong.
+## 4. Build Order (Dark-Mode Default — Do Not Skip the Checks)
 
 | # | Step | Check before moving on |
 |---|---|---|
-| 1 | Base OS, user, `ufw` default-deny inbound, Docker installed | `docker run --rm hello-world` exits 0 |
-| 2 | Redis (agent memory queue) | `redis-cli ping` → `PONG`. **Order matters:** if Redis binds a Docker bridge address, it must start *after* Docker (a systemd drop-in with `After=docker.service`), or it fails on reboot, not on install |
-| 3 | Secrets: `.env` on the server, `.env.example` in the repo | `grep -c '^[A-Z_]*KEY=' .env` — names only, never print values |
-| 4 | Brain smoke test: one prompt, one completion, from the server | A reply that is not an HTTP 402/429. Fix billing now, not at turn 400 |
-| 5 | Speech smoke test: transcribe one clip, synthesise one sentence | Audio plays; measure time-to-first-audio, not just success |
-| 6 | Agent worker as a systemd unit | `systemctl is-active` + its health endpoint answers |
-| 7 | Tools: start with 2 (`time`, `weather`), not 10 | An agent turn calls the right one and answers from the result |
-| 8 | Memory: one SQLite file per person | Turn 1 states a fact, turn 5 recalls it |
-| 9 | Surfaces, one at a time: Telegram → PTT → phone | Each surface answers in its own length budget |
-| 10 | Private exposure + spoof test (see §6) | From outside the tailnet the port is closed; a forged identity header is rejected |
-| 11 | Golden set + baseline report | ~40 items, stored, re-runnable, numbers written down |
-| 12 | Backups off-box, encrypted | Restore one file to prove the bundle is readable |
+| 1 | Base OS, service user, Tailscale installed & joined, Tailnet Lock planned | `tailscale status` shows hub + owner laptop online |
+| 2 | Dark-Mode firewall: `ufw default deny incoming`, allow `tailscale0` only; SSH via Tailscale IP only (keep cloud console as break-glass) | External port probe from outside the tailnet shows **0 open ports** (`22/80/443` all closed) |
+| 3 | Redis (loopback `127.0.0.1` only; if Docker is used, install `After=docker.service` drop-in) | `redis-cli ping` → `PONG`; `ss -ltn \| grep 6379` shows loopback only; survives reboot |
+| 4 | Secrets in server `.env` (mode `600`) with hard API spend cap set at provider | `grep -c '^[A-Z_]*KEY=' .env` (names only; never print values) |
+| 5 | Brain smoke test with explicit ZDR `provider.only` + `allow_fallbacks: false` | Clean 200 reply; confirm billing/spend cap works before turn 10 |
+| 6 | Unified Hermes runtime + isolated per-user profiles (`owner`, optional `member`) | Profile A cannot read Profile B's memory or session history |
+| 7 | Verified tools (start with 2–3 typed tools + fail-closed `verify_fact`) | Offline `unittest` suite passes; tool errors return explicit reason codes |
+| 8 | Speech smoke test (STT + streaming TTS) | Measure **release → first-audio byte**, not just HTTP 200 |
+| 9 | PTT PWA on `127.0.0.1:8095` behind `tailscale serve` (never Funnel) | Forge `Tailscale-User-Login` (single + duplicate headers) → rejected / stripped |
+| 10 | Telegram surface wired to the **same** Hermes profiles + cross-surface handoff | Fact remembered on PTT is visible to the same user on Telegram (and invisible to other users) |
+| 11 | Golden set (~40–50 turns) + baseline report | Re-runnable offline/live script; baseline latency and pass rate recorded |
+| 12 | Encrypted off-box nightly backups (`age` + SSH pubkey) | Decrypt and restore one file to prove the backup is actually readable |
 
-Ship steps 1–8 as a text-only agent before adding any voice surface. Voice doubles the failure modes
-(audio path, turn detection, latency) and hides text-path bugs behind them.
-
----
-
-## 5. Facts that will bite you (learned the hard way)
-
-- **Redis before Docker = boot-time failure, not install-time failure.** Test a reboot.
-- **Health servers bind `0.0.0.0` by default** in several voice frameworks. Move them to `127.0.0.1`
-  and let the reverse proxy dial loopback. A firewall is not a substitute for binding correctly.
-- **`tailscale serve` ≠ Funnel.** Serve exposes to the tailnet; Funnel exposes to the internet. Check
-  which one you typed.
-- **Never trust an identity header you did not verify.** If your app decides who the user is from a
-  proxy header (e.g. `Tailscale-User-Login`), prove that (a) the proxy strips client-supplied copies
-  and (b) your server rejects a request carrying two copies. Test both before you tell anyone it is
-  ready.
-- **A chat platform bot may be served by a different process than you think.** In the reference build
-  Telegram was answered by a general-purpose gateway with its own persona file and `language:` setting,
-  while a dedicated `telegram_bot` unit sat disabled. Changing the "bot's language" in code did nothing.
-  Find the process that actually serves the surface before editing strings.
-- **Under a hard budget, measure before you optimise text.** A prompt-optimisation run cost $0.34 and
-  found nothing, because the starting prompt already scored 0.98 on the eval — the instrument, not the
-  prompt, was the limit. Check that your metric can resolve the effect before you spend on searching.
-- **Long turns break first-audio.** Stream speech; do not buffer a whole file. Set a per-turn timeout and
-  degrade to text rather than hanging.
-- **A tool that cannot answer is worse than a missing tool**, because the model will correctly say "I
-  can't confirm" and your human will blame the model. Log per-tool ok-rate and latency, and give the
-  model a distinct reason code for "no source" vs "no data".
+Ship steps 1–7 as a text-only agent before adding audio. Voice doubles failure modes and hides text-path bugs behind latency and audio plumbing.
 
 ---
 
-## 6. Security minimums (non-negotiable if a phone or a family uses it)
+## 5. Facts That Will Bite You (Learned the Hard Way)
 
-1. No public inbound port for the agent, the PTT app, or the health endpoints.
-2. Secrets only in `.env` on the server; never in git, never in a prompt, never in shell history.
-3. One memory store per person; no cross-person reads without that person's consent.
-4. A human's ratings are collected only after that human opts in themselves. Do not chase them.
-5. Keep an encrypted off-box backup, and prove a restore.
-6. Log turns without logging sensitive content; redact utterance text from telemetry.
-7. If you expose anything publicly, add real authentication — a private network is the security model,
-   not an optional extra.
-
----
-
-## 7. A lean path (if they only want a chatting agent)
-
-Skip LiveKit, the SIP bridge, the PTT app, and the tailnet: steps 1–5, 7–8, then Telegram only. You
-keep memory, tools and the verify-then-answer discipline — roughly a third of the components and
-almost none of the audio debugging. Say this out loud to your human early: most people asking for a
-"voice agent" want a text agent that can also talk, and the phone-call surface is the expensive 20%.
+- **Split-brain surfaces rot immediately.** Running a standalone Python voice loop alongside a separate Hermes Telegram gateway creates two diverging personas, memory stores, and toolsets. Unify behind one Hermes runtime from the start.
+- **Bare `zdr: true` is not enough.** Always specify `provider.only` and `allow_fallbacks: false` so a provider outage fails closed instead of silently falling back to a logging host.
+- **Redis before Docker = boot-time failure, not install-time failure.** If Redis binds a Docker bridge IP, install `ops/rebuild/systemd/redis-server.service.d/10-after-docker.conf` and test an actual reboot.
+- **Health servers bind `0.0.0.0` by default** in several agent/voice frameworks. Pin to `127.0.0.1` and verify with `ss -tuln`.
+- **`tailscale serve` ≠ `tailscale funnel`.** `serve` is private to your tailnet; `funnel` exposes to the public internet. Verify `tailscale serve status`.
+- **Never trust an unverified identity header.** Prove both that `tailscale serve` overwrites client-supplied `Tailscale-User-Login` headers and that your app rejects requests carrying duplicate identity headers.
+- **Measure metric resolution before optimizing prompts.** Automated prompt search against a saturated 0.98 golden set wastes money and finds nothing.
+- **Stream TTS frames; never buffer full WAVs.** Buffering turned ~102 ms local TTFB into ~1.7 s first-audio delay.
+- **A silent tool failure blames the LLM.** Return explicit reason codes (`verified`, `single_source`, `no_source`, `not_in_sources`, `backend_down`) and log per-tool ok-rate and latency.
 
 ---
 
-## 8. Where to look in this repo
+## 6. Security Minimums (Non-Negotiable for a Family / Multi-User Hub)
+
+1. Zero public inbound ports on the hub (no public SSH, no public dashboard, no Funnel).
+2. Passkey or hardware 2FA on the tailnet identity provider + **Tailnet Lock** enabled in person.
+3. Secrets only in mode-`600` `.env` files on the hub — zero secrets on home compute spokes, never in git, prompts, or shell history.
+4. One isolated profile and memory store per person; zero cross-person reads without explicit consent.
+5. Second-user onboarding via Tailscale node-sharing / locked ACLs reaching only the hub HTTPS ports.
+6. Fail-closed privacy flag on trajectory logs (`p_pii > 0.35` → `export_allowed=false`, never sent to cloud ZDR or training exports).
+7. Encrypted off-box backups with a tested restore.
+
+---
+
+## 7. A Lean Path (Text-Only in One Evening)
+
+If your human only wants a private text agent first: skip PTT, speech, and home spokes. Run steps 1–7 + Telegram + backups (steps 10 & 12). You get the unified Hermes profiles, verified tools, ZDR discipline, and per-user memory with a fraction of the moving parts — and you can add the Tailscale PTT PWA later without rewriting the core.
+
+---
+
+## 8. Where to Look in This Repo
 
 | Need | File |
 |---|---|
-| Full rebuild steps + per-step checks | `ops/rebuild/REBUILD.md` |
-| The agent loop and tool specs | `agent/` (`loop.py`, `toolspec.py`, `parrot_agent.py`) |
-| Prompts, one per language | `prompts/loro_en.md`, `prompts/loro_es.md` |
-| Speech backends + install notes | `agent/speech/`, `ops/speech/INSTALL.md` |
-| PTT app + serving instructions | `ops/ptt/`, `ops/ptt/SERVE.md` |
-| Eval harness, golden sets, bounds | `evals/`, `evals/CONSTRUCTS.md` |
-| What shipped, with evidence per criterion | `docs/20_LORO_V1_RELEASE.md` |
-| The measured trade-offs behind the defaults | `evals/reports/speech-2026-10.md`, `system-one-2026-10.md`, `gepa-2026-10.md`, `stress-2026-10.md` |
-| This project's internal working contract | `AGENTS.md` (not for your human — it is the reference build's own rules) |
+| Full 3-layer architecture, status ledger & Hermes plugin seams | `BLUEPRINT.md` |
+| Non-technical member onboarding template | `MEMBER_GUIDE.md` |
+| Zero-secret home compute spoke bootstrap (`tag:compute`) | `ops/compute/setup-compute.sh`, `ops/compute/README.md` |
+| VPS rebuild steps + Dark-Mode & legacy reference notes | `ops/rebuild/REBUILD.md` |
+| Systemd units, Redis config, and scrubbed reference snapshots | `ops/rebuild/systemd/`, `ops/rebuild/redis/`, `ops/rebuild/snapshots/` |
+| Persona & tool-routing prompts (one file per language) | `prompts/loro_en.md`, `prompts/loro_es.md` |
+| Environment variable template | `.env.example` |
+| Pre-publish secret scanner | `ops/rebuild/scan_secrets.sh` |

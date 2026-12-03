@@ -1,3 +1,4 @@
-# `crontab -l` as user parrot on lorohost, 2026-10-22: "no crontab for parrot".
-# All scheduling on the VPS is systemd (parrot-backup.timer, 09:00 UTC) or Hermes' own cron
-# (~/.hermes/cron and ~/.hermes/profiles/gaston/cron, covered by the backup bundle).
+# `crontab -l` as the hub service user: "no crontab for parrot".
+# All scheduling on the VPS is handled by systemd timers (parrot-backup.timer, 09:00 UTC)
+# or Hermes's own scoped per-profile cron (~/.hermes/cron and ~/.hermes/profiles/<member>/cron,
+# both covered by the encrypted nightly backup bundle).
