@@ -215,7 +215,7 @@ env -u PYTHONPATH python3 -m unittest discover -s agent -p 'test_*.py'
 env -u PYTHONPATH python3 agent/demo.py
 ```
 
-Measured locally on macOS / Python 3.14.9: **63 core tests and 12 publishing/privacy regression tests pass**. CI also runs macOS/Linux on Python 3.11 and 3.14; check the current workflow result rather than assuming those jobs passed.
+Measured locally on macOS / Python 3.14.9: **63 core tests and 15 publishing/privacy/documentation/boundary regression tests pass**. CI also runs macOS/Linux on Python 3.11 and 3.14; check the current workflow result rather than assuming those jobs passed.
 
 What the tests cover, by file:
 

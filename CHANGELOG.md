@@ -21,7 +21,7 @@ Notable changes to this repository, newest first. Dates come from the git histor
 - `agent/turn_shell.py`: a per-turn state machine with a generation counter for cancellation, cooperative watchdogs, and a hash-chained, metadata-only journal.
 - `agent/profile_router.py`: in-process scoped per-profile capabilities and JSON storage, generalized from the prototype's two fixed profiles to a validated, caller-supplied mapping of trusted identities to profiles.
 - `agent/demo.py`: an explicit no-network, synthetic two-user demonstration.
-- Unit tests for the modules. Run `env -u PYTHONPATH python3 -m unittest discover -s agent -p 'test_*.py'`. Measured locally on macOS / Python 3.14.9: 63 core tests pass; 12 publishing/privacy regression tests also pass (`python3 -m unittest discover -s tests`).
+- Unit tests for the modules. Run `env -u PYTHONPATH python3 -m unittest discover -s agent -p 'test_*.py'`. Measured locally on macOS / Python 3.14.9: 63 core tests pass; 15 publishing/privacy/documentation/boundary regression tests also pass (`python3 -m unittest discover -s tests`).
 - `IMPLEMENTATION.md`: API summary, assembly notes, and an explicit list of what is not built.
 - `CHANGELOG.md` (this file).
 
