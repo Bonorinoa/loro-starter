@@ -1,3 +1,5 @@
+# ARCHIVED REFERENCE ONLY — retired phone/legacy transport.
+# Do not enable for the tailnet starter; required application code is absent.
 [Unit]
 Description=Personal Parrot Telegram Bot Adapter (Fase C)
 After=network-online.target

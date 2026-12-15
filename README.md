@@ -1,74 +1,80 @@
-# Loro Starter — Open-Core Private Personal AI Network
+# Loro Starter
 
-**Architecture, decision guide, dark-mode ops scaffolding, and Hermes plugin seams for a sovereign, household-grade personal AI network running at ≤ $15/month.**
+Design notes, three small policy modules, and archived ops examples for a household-scale personal AI that answers only through open-weight models on zero-data-retention (ZDR) routes and fails closed.
 
-Loro is built on the **[Hermes Agent](https://github.com/NousResearch/hermes-agent)** harness over a private **Tailscale** WireGuard mesh, using **open-weight models only** behind strict zero-data-retention (ZDR) provider allowlists, with **zero public inbound ports**.
+This is a technical starter, not an application. Read the limits below before anything else.
 
-> **Honest status (December 2026):** `loro-starter` is the public **open-core blueprint & ops kit** (MIT). The reference build's core hub (dark-mode VPS, Tailscale-only Push-to-Talk PWA, Telegram Hermes gateway, verified tools, construct-identified evals) is **`[LIVE]`**; the split-brain runtime unification onto a single Hermes backend is **`[IN PROGRESS]`** (December 2026); local CPU document pipelines, pulse observability, System-One gates, and distillation are **`[PLANNED]`** (Jan–Mar 2027). Application code for modular Hermes plugins will be published here as each seam stabilizes.
+## Status and limits (read first)
 
----
+**What you can run today:** a stdlib-only Python test suite and a no-network synthetic demonstration of three modules in `agent/`. No API keys are needed.
 
-## Start Here
+**What this repository does not contain or do:**
 
-- **Reading as a builder or collaborator?** Open **`BLUEPRINT.md`** — the full 3-layer engineered architecture, honest `[LIVE]` vs. `[IN PROGRESS]` vs. `[PLANNED]` ledger, measured negative results, economics, distillation flywheel, and the **five Hermes plugin seams (`S1`–`S5`)**.
-- **Setting up your own instance with an AI coding agent?** Point your agent at **`ADOPTION_GUIDE.md`** and say:
-  > Read `ADOPTION_GUIDE.md` in this repo. Interview me using its §2 decision list before you build anything, explain each trade-off in plain language, then give me a build plan with the checks from §4.
-- **Onboarding a non-technical friend or family member?** Adapt **`MEMBER_GUIDE.md`** — a one-page plain-language guide to Tailscale node-sharing, PWA Add-to-Home-Screen, and privacy/consent boundaries.
+- It does not install or run a personal assistant. There is no Hermes middleware or plugin, no Push-to-Talk (PTT) web app, no Telegram adapter, no speech pipeline, no OS-level sandbox, and no production budget accounting.
+- No real model inference has been tested through these modules. The tests and the demo use synthetic fixtures. A fixture is not a provider response and says nothing about model quality or latency.
+- The `ops/` directory holds archived examples captured from one private reference deployment. They are not a turnkey install recipe. Several systemd units point at scripts that are **not in this repository**; `ops/rebuild/REBUILD.md` lists them.
+- Local OCR, document indexing, and the "Pulse" observability view are not implemented.
+- The earlier custom push-to-talk voice loop is intentionally not published.
 
----
+**What the modules do not guarantee:**
 
-## Three-Layer Mental Model (Short Version)
+- The event journal is append-only at the application level and hash-chained. It is tamper-evident, not immutable. A process with the same file permissions, or root, can delete the tail or rewrite the whole chain unless you keep external checkpoints.
+- Capability isolation in `profile_router.py` is in-process. It is not an operating-system sandbox, does not stop malicious code running as the same user, and gives no privacy from the server administrator.
+- "ZDR" here means provider-endpoint metadata that the egress module checks before each request. Metadata is not proof of what a provider does with data. It does not cover cloud speech-to-text or text-to-speech, which are outside this routing.
+- No privacy classifier or local model route is shipped. Router turns default to `PrivacyFlag.UNKNOWN` and are refused before outbound work. Only an explicit `PrivacyFlag.STANDARD` from a trusted adapter admits the cloud route. That declaration must cover the entire payload: saved memory, session history, and new message. It is not automatic content detection. Nothing here certifies latency, availability, or privacy.
+- Windows is not supported (`turn_shell.py` uses `fcntl`). The target is macOS and Linux with Python 3.11 or newer; `IMPLEMENTATION.md` records what has been verified.
 
+Roadmap items in `BLUEPRINT.md`, including the 15 February 2027 goal, are targets, not delivery promises.
+
+## Try it offline
+
+From the repository root:
+
+```sh
+env -u PYTHONPATH python3 -m unittest discover -s agent -p 'test_*.py'
+env -u PYTHONPATH python3 -m unittest discover -s tests
+env -u PYTHONPATH python3 agent/demo.py
 ```
-Layer 1 (Outer Shell)     Deterministic FSM · Tailscale identity/ACLs · Consent & confirmation gates
-                          Watchdogs (6s/12s) · ≤1.5s spoke failover · Privacy-flagged JSONL log
-                                                     │
-Layer 2 (Decision Glue)   Regex first + calibrated lightweight classifiers (25–100 ms, no text gen)
-                          G1 Addressed? · G2 Private/PII→Local? · G3 Pipeline vs Agent? · G4 Durable fact?
-                                         ┌───────────┴───────────┐
-Layer 3A (Stochastic Core)               │                       │      Layer 3B (Deterministic Core)
-Unified Hermes Harness (EN + ES)         │ ◄────── MCP ────────► │      Auditable local pipelines
-• Isolated per-user + group profiles     │                       │      • Local OCR & embeddings (CPU)
-• Pinned ZDR open-weight cloud brain     │                       │      • Speech (cloud or local stream)
-• Distillation target: local sparse MoE  │                       │      • Verified tools (verify_fact)
-```
 
----
+The first command runs the unit tests. The second runs a synthetic two-user demonstration with no network calls. `env -u PYTHONPATH` removes any `PYTHONPATH` that could shadow the standard library. There is no package installer: import the modules from the `agent/` path. `IMPLEMENTATION.md` documents the API and what the tests cover.
 
-## Repository Map
+## What is here
 
-| Path | What it is |
-|---|---|
-| `BLUEPRINT.md` | **Architecture & Open-Core Plugin Seams** — 3-layer model, status ledger, economics, distillation loop, measured negative results, and Hermes seams `S1`–`S5` |
-| `ADOPTION_GUIDE.md` | **Agent-led build interview** — 9 scoping questions, Dark-Mode build order with per-step checks, traps learned the hard way, security minimums |
-| `MEMBER_GUIDE.md` | **Non-technical member 1-pager** — template for onboarding a family member or collaborator via Tailscale node-sharing + PTT PWA |
-| `ops/compute/setup-compute.sh` | **Zero-secret home compute spoke** — Ubuntu 24.04 bootstrap (`tag:compute`, Tailscale-only Ollama/speech bind, zero API keys or user DBs on disk) |
-| `ops/compute/README.md` | Spoke contract, ACL rules, and ≤ 1.5 s failover design |
-| `ops/rebuild/REBUILD.md` | Step-by-step VPS rebuild runbook (Dark Mode default + archived legacy PSTN notes) |
-| `ops/rebuild/systemd/` | Service units (agent/memory workers, backups, Redis `After=docker.service` drop-in, legacy reference units) |
-| `ops/rebuild/redis/` | Effective Redis config subset (loopback bind, AOF persistence, memory cap) |
-| `ops/rebuild/snapshots/` | Scrubbed reference-box snapshots (Dark-Mode UFW rules, Tailscale setup notes, crontab, versions) |
-| `ops/rebuild/scan_secrets.sh` | Automated secret scanner — must print nothing and exit `0` before any push |
-| `prompts/loro_en.md`, `prompts/loro_es.md` | Persona and tool-routing prompts (one file per language) |
-| `.env.example` | Environment variable template (values blank; secrets stay on the VPS only) |
+| Path | Contents | State |
+|---|---|---|
+| `BLUEPRINT.md` | Design: locks, three layers, dated measurements, open questions, roadmap target | Documentation |
+| `IMPLEMENTATION.md` | What the three modules implement, how to assemble them, what is not built | Documentation |
+| `ADOPTION_GUIDE.md` | A guide for an AI coding agent helping an operator decide what to build | Documentation |
+| `MEMBER_GUIDE.md` | Template for what an operator tells a household member | Template; not usable as-is |
+| `CHANGELOG.md` | What changed in each revision | Documentation |
+| `agent/egress_proxy.py` | Loopback HTTP boundary that sends model requests to one fixed OpenRouter target with a single pinned endpoint | Code, tested offline |
+| `agent/turn_shell.py` | Per-turn state machine, generation-based cancellation, cooperative watchdogs, hash-chained metadata journal | Code, tested offline |
+| `agent/profile_router.py` | In-process scoped per-profile capabilities and JSON storage | Code, tested offline |
+| `agent/demo.py` | Synthetic, no-network demonstration | Code |
+| `ops/compute/` | Bootstrap script and notes for an optional compute node | Archived example |
+| `ops/rebuild/` | systemd units, firewall and Redis snapshots, runbook | Archived example, incomplete |
+| `prompts/loro_en.md`, `prompts/loro_es.md` | Persona and tool-routing prompts | Reference text |
+| `.env.example` | Environment variable names with blank values | Template |
 
----
+## Reading order
 
-## What Is Deliberately Not Here
+1. `BLUEPRINT.md` for the design and what evidence supports it.
+2. `IMPLEMENTATION.md` for what the code does and does not do.
+3. `ADOPTION_GUIDE.md` if you are an operator, or an agent working for one, deciding what to build.
 
-- Private deployment state, personal memory databases, real credentials, tailnet hostnames/IPs, or personal eval transcripts.
-- Pre-unification legacy voice-loop code (`agent/loop.py`), which is actively being retired in favor of a unified Hermes-backed runtime and clean standalone Hermes plugins (`S1`–`S5` in `BLUEPRINT.md`).
+## Before you publish anything derived from this
 
----
-
-## Before Publishing Anything Built From This
-
-```bash
+```sh
 bash ops/rebuild/scan_secrets.sh
+python3 scripts/scan_public.py
 ```
 
-It must print nothing and exit `0`. Then grep your tree for personal names, phone numbers, chat IDs, public IPs, and tailnet hostnames before pushing.
+Both commands run the same conservative whole-checkout check; the shell entry point is a compatibility wrapper. Both must print nothing and exit 0, and neither is a comprehensive secret audit. Also search your own tree for names, phone numbers, chat IDs, public IPs, and tailnet hostnames.
+
+## Provenance
+
+The three modules were exported from a private prototype (baseline commit `fef5761`). The prototype is not published, and this repository is meant to stand alone.
 
 ## Licence
 
-MIT — see `LICENSE`. Review the licences of any open-weight models and upstream services you connect to your own deployment.
+Code and documentation written by the project owner are licensed under the Apache License 2.0; see `LICENSE` and `NOTICE`. Earlier revisions of this repository were published under the MIT licence. Upstream software, open-weight models, and services you connect (Hermes Agent, Tailscale, OpenRouter, speech providers, model weights) have their own licences and terms. This repository does not relicense them, so review each one before use.

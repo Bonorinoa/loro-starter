@@ -1,39 +1,55 @@
-# Joining the Private AI Network — Member Guide (1-Pager)
+# Member guide (template for an operator-adapted deployment)
 
-*Template for onboarding a non-technical friend or family member onto a Loro hub. Replace `<bracketed>` placeholders before sharing.*
-
----
-
-## What You Are Joining
-
-You are being invited to use **<Assistant Name>**, a private personal AI assistant running on our own server instead of a commercial subscription app.
-
-- **How you talk to it:** Tap one icon on your phone's home screen (Push-to-Talk voice + readable reply cards) or message it on Telegram for async text and alerts.
-- **Zero maintenance on your side:** You never configure servers, API keys, or software updates.
+**For the operator.** This is a template for the explanation you give a household member once *you have built and run your own deployment*. This repository does not install an assistant, a web app, a Telegram bot, or speech. Do not send this to anyone until every `<bracketed>` item is replaced with something that is true of your system, and every answer in the privacy table matches what you actually run. If you cannot answer a row, say so to the member instead of leaving the template's wording.
 
 ---
 
-## Setup in 5 Minutes
+## Before you invite anyone: questions only you can answer
 
-1. **Accept the private-network invite:** Open the **Tailscale** invite link sent by `<Owner Name>` and sign in with your own Google/Apple/GitHub account. *(Never share one login — your own login is what keeps your memory private.)*
-2. **Install Tailscale:** Install the Tailscale app on your phone (App Store / Play Store) and optionally your laptop. Sign in and turn the VPN switch **On**.
-3. **Open the Push-to-Talk app:** In your phone browser, open `https://<hub-name>.<tailnet-name>.ts.net/`.
-4. **Add to Home Screen:**
-   - **iPhone (Safari):** Tap the **Share** icon → **Add to Home Screen**.
-   - **Android (Chrome):** Tap the **⋮ menu** → **Add to Home screen / Install app**.
-5. **Test one turn:** Tap the icon, hold the button, ask a simple question (e.g., *"What time is it in Tokyo?"*), and release.
+Write these down. The member is entitled to ask each one.
+
+1. Who administers the host and the private network, and which accounts can log in to either?
+2. Which model provider and route does the assistant use, and have you checked its current terms and the endpoint's retention metadata?
+3. Is cloud speech-to-text or text-to-speech enabled? Which provider, and what are its retention terms? (These are not covered by the model routing's retention checks.)
+4. Is Telegram enabled? If so, say plainly that it is not end-to-end encrypted for these chats and sits outside your private network.
+5. What is backed up, who holds the decryption key, how long copies are kept, and how can a member's data be deleted, including from backups?
+6. What happens when a model route is down or refuses a request? The starter router has no other route, so the turn fails. If you add a fallback, it must never send private, personal-data, or unknown-sensitivity content to a route that would receive it. Confirm what yours does.
 
 ---
 
-## Privacy, Boundaries & Your Consent
+## What you are being invited to
 
-Before using the assistant regularly, here is exactly what is private, what is shared, and what you control:
+`<Owner Name>` runs `<Assistant Name>`, a personal AI assistant on `<describe the hardware or hosting>`, instead of a commercial subscription app.
 
-| Question | Exact Answer |
+- **How you reach it:** `<describe the surfaces that actually exist: for example a web app reached over the private network, or Telegram>`.
+- **What you do not need to do:** `<state what you handle for the member, such as server setup, keys, and updates>`.
+
+---
+
+## Setup
+
+`<Replace with the steps for your deployment. Typical items: accept the private-network invitation with your own account, install the network client app, open the address the operator gives you, and run one test question.>`
+
+Use your own login. A shared login would defeat the separation of your data from other members' data.
+
+---
+
+## What is private, what is not
+
+| Question | Honest answer |
 |---|---|
-| **Can `<Owner Name>` see my private chats or memory?** | Your assistant runs in an **isolated per-user profile** (`<your-profile>`). Your 1:1 chats and saved facts are strictly separated from every other member's profile. |
-| **Can my phone reach `<Owner Name>`'s laptop or server shell?** | **No.** Network ACLs restrict your devices to the assistant's HTTPS port only — and vice versa, the network cannot read your other phone traffic. |
-| **What does Tailscale "always on" cost me?** | A small VPN icon/notification and minimal battery use. The hub can see whether your device is online on the private mesh, nothing else. |
-| **What leaves our server?** | Voice-to-text (if cloud STT is enabled) and non-private reasoning turns sent to open-weight zero-data-retention (ZDR) endpoints. Sensitive/PII-flagged turns stay local or are blocked from cloud export. |
-| **Group rooms & passive listening** | **Opt-in only.** A shared group channel never reads your private 1:1 memory, and overheard voice is never stored or logged unless you explicitly opt in. |
-| **Can I opt out anytime?** | **Yes.** Turn off Tailscale or tell `<Owner Name>` to revoke your share and delete your profile folder — instant, zero lock-in. |
+| Can the operator see my chats and memory? | **Yes, technically.** Your data is kept in a separate profile from other members', and the software is designed so that other members' sessions cannot read it. But the operator, and anyone with administrator or root access to the host or to its backups, can read the files. Separation between members is not protection from the operator. `<Operator: state your own commitment about whether you will look, and under what circumstances.>` |
+| What is sent off the server? | The text of what you say, along with recent conversation and saved notes for your profile, is sent to the model provider for each turn that uses a cloud route. The system is designed to send it only to an endpoint that is checked, through the retention metadata the provider publishes, to be a zero-data-retention route. That metadata is a published label. It is not proof of what a provider does. `<Operator: name the provider.>` |
+| What about my voice? | If cloud speech is turned on, your audio goes to a speech provider. That provider is **outside** the model route's retention checks and has its own terms. `<Operator: say whether cloud speech is on, which provider, and its retention terms.>` |
+| What about Telegram? | Telegram messages are **not end-to-end encrypted** for these chats, they pass through Telegram's servers, and Telegram is not part of the private network. Do not send sensitive information over it. |
+| Is sensitive content kept off the cloud? | **Not by automatic detection.** The starter refuses unknown/private/personal-data flags and has no local model route. A trusted adapter must explicitly approve the complete context before cloud processing. If the operator blindly approves sensitive content, it can still leave the host. Ask how that decision is made. `<Operator: describe what your system actually does, and what you ask members not to say to it.>` |
+| Can my phone reach the operator's computers? | Network rules (ACLs) on the private network are meant to limit your device to the assistant's service. That limits network reach only. It does not stop the operator from seeing your data, and it depends on the operator writing and testing the rules. `<Operator: confirm.>` |
+| What can the network administrator see? | Network administrators can generally see device names and connection status. `<Operator: confirm what you can see and log.>` |
+| Group rooms and listening | `<Operator: state whether this exists. If it does not, say so.>` Nothing should record or share your speech or messages with other members unless you separately opt in. |
+| Can I leave, and can I delete my data? | You can stop using it any time, and the operator can revoke your access. Deleting your data, including from backups, **is a policy the operator has to define.** `<Operator: write your answer here: what is deleted, how fast, and what remains in backups and for how long.>` |
+
+---
+
+## If something goes wrong
+
+`<Operator: how a member reports a problem, and what you will do if you believe a member's data was exposed.>`

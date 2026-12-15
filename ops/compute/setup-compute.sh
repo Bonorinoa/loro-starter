@@ -182,5 +182,5 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
   ufw status | sed 's/^/  /'
   echo "Ollama check : curl -sf http://${TS_IP}:${OLLAMA_PORT}/api/tags"
   curl -sf "http://${TS_IP}:${OLLAMA_PORT}/api/tags" >/dev/null && echo "  OK — Ollama responding on tailnet IP only" || echo "  WARN — Ollama still starting; re-check in 5s"
-  echo "Next step    : On your hub, set COMPUTE_SPOKE_URL=http://${TS_IP}:${OLLAMA_PORT} (with 1.5s fallback)."
+  echo "Next step    : On your hub, set COMPUTE_SPOKE_URL=http://${TS_IP}:${OLLAMA_PORT} (hub router not included; never fall back to cloud for private/PII/unknown content)."
 fi

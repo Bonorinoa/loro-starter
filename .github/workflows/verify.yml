@@ -1,0 +1,33 @@
+name: Offline verification
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.11', '3.14']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Core safety and isolation tests
+        run: python3 -m unittest discover -s agent -p 'test_*.py' -v
+      - name: Publishing guard regressions
+        run: python3 -m unittest discover -s tests -v
+      - name: Explicitly synthetic offline demonstration
+        run: python3 agent/demo.py
+      - name: Whole-checkout publishing guard
+        run: bash ops/rebuild/scan_secrets.sh
+      - name: Patch whitespace check
+        run: git diff --check

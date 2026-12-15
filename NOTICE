@@ -1,0 +1,14 @@
+Loro Starter
+Copyright 2026 Augusto González-Bonorino
+
+This distribution is licensed under the Apache License, Version 2.0.
+See LICENSE for the complete terms.
+
+Earlier repository revisions were distributed under the MIT License.
+This change does not revoke permissions already granted for those revisions.
+
+Hermes Agent, Tailscale, Redis, LiveKit, Caddy, model weights, and connected
+services are separate projects/products. Their source is not included or
+relicensed by this distribution; consult their respective licenses and terms
+before use or redistribution. Service/configuration examples are not license
+grants for the upstream applications they reference.

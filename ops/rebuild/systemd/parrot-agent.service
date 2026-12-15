@@ -1,3 +1,5 @@
+# ARCHIVED REFERENCE ONLY — retired phone/legacy transport.
+# Do not enable for the tailnet starter; required application code is absent.
 [Unit]
 Description=Personal Parrot voice agent (sprint 2: STT+LLM+TTS)
 After=network-online.target docker.service
