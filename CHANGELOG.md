@@ -2,6 +2,32 @@
 
 Notable changes to this repository, newest first. Dates come from the git history. Test counts are inserted after measurement; no entry below states a count that has not been measured.
 
+## 2026-12-19 — Sprint-1 loopback seams
+
+### Added
+
+- `agent/journal_checkpoint.py`: sealed-segment journal rotation (a segment is sealed to mode 0400), a hash-chained anchor file outside the journal directory, anchored `verify`, retention `prune`, and `backup` bundling. There is no default anchor path; the operator supplies `--anchor` or `LORO_JOURNAL_ANCHOR`.
+- `agent/typed_memory.py`: local per-profile SQLite typed-memory store with a single foreground turn lease that authorizes tool calls under the leased session key. It is not encryption and the Hermes plugin wiring is not published.
+- `agent/hermes_backend.py`: admission in front of a loopback Hermes profile API — turn shell, typed-memory lease, idempotency replay, conversation mapping, streaming, and a stdlib loopback runner transport. No model loop and no tokens.
+- `agent/hermes_api.py`: loopback HTTP admission at `POST /p/<profile>/v1/chat/completions`, where a bearer token confers exactly one `(profile, tier)`. The tests use synthetic tokens only.
+- `agent/speech/llama.py` and `agent/speech/__init__.py`: fail-closed STT factory and a local llama-server client for Cohere Transcribe 2.0 Nano (ffmpeg decode to 16 kHz mono PCM, a 30 s bound enforced from decoded samples, energy gate, loopback-only URL). Needs `httpx`, `ffmpeg`, and a llama-server you run. No cloud STT client.
+- `agent/surface_handoff.py`: per-profile cross-surface handoff outbox with delivery receipts; a `telegram` target accepts only `standard` classification.
+- `agent/README.md`: one-line "what this is / is not" per module and its test file.
+- Tests for the new modules: `test_aggregate_budget.py`, `test_hermes_api.py`, `test_hermes_backend.py`, `test_hermes_streaming.py`, `test_journal_checkpoint.py`, `test_llama_stt.py`, `test_surface_handoff.py`, `test_typed_memory.py`. Measured locally on macOS / Python 3.14.9 (with `httpx` via `uv run --no-project --with httpx`): 137 tests in `agent/` pass; 15 tests in `tests/` pass; `agent/demo.py` exits 0.
+
+### Changed
+
+- `agent/egress_proxy.py`: adds the aggregate pre-effect budget ledger (`EgressBudget`), one durable USD-micro ledger keyed by UTC window and shared by model, STT, TTS and background kinds. Reservations happen before the paid effect and fail closed on corrupt state. `main()` now requires `LORO_EGRESS_BUDGET_USD` when configured from the environment.
+- `agent/turn_shell.py`: journal records are genesis-aware so a rotated segment continues the chain; journal verification can take an explicit genesis hash.
+- `agent/profile_router.py`: passes the proxy's aggregate budget through to the guarded proxy and verifies journals using the segment genesis. `PrivacyFlag.STANDARD` remains an explicit caller attestation, not a classifier.
+- `.env.example`: documents the optional budget-ledger, journal-anchor and local-STT variable names with blank values or non-secret loopback defaults. No real credentials.
+- `README.md` and `IMPLEMENTATION.md`: list the new modules and limits, and state that every Python file carries an SPDX Apache-2.0 header (the five earlier files without a header now carry one).
+- Regression tests in `tests/test_release_boundaries.py`, `tests/test_router_privacy.py`, `agent/test_profile_set.py` construct proxies with an in-memory `EgressBudget`.
+
+### Not included
+
+No live credentials, no production paths, no household data, no production journals, no cloud speech-to-text client, and no Hermes plugin wiring. Tests remain offline with no network and no model calls.
+
 ## 2026-12-14 — experimental standalone core and Apache-2.0
 
 ### Privacy admission and profile isolation fixes

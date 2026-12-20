@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Privacy admission regressions: no real inference or external network."""
 import io
 import json
@@ -8,9 +9,14 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
-from egress_proxy import EgressProxy
+from egress_proxy import EgressBudget, EgressProxy
 from profile_router import ProfileRouter
 from turn_shell import PrivacyFlag
+
+
+def _egress_proxy(metadata, forward):
+    """Every proxy in these tests gets its own in-memory aggregate budget."""
+    return EgressProxy(metadata, forward, EgressBudget(cap_micros=10_000_000))
 
 
 class RouterPrivacyTests(unittest.TestCase):
@@ -34,7 +40,7 @@ class RouterPrivacyTests(unittest.TestCase):
         self.router = ProfileRouter(Path(self.tmp.name).resolve() / "profiles",
                                     identities={("voice", "alice@example.com"): "alice",
                                                 ("telegram", "alice.chat@example.com"): "alice"},
-                                    proxy=EgressProxy(metadata, forward))
+                                    proxy=_egress_proxy(metadata, forward))
 
     def test_case_alias_profiles_are_rejected_before_storage(self):
         cases = [

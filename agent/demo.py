@@ -13,7 +13,7 @@ import socket
 import tempfile
 import urllib.request
 
-from egress_proxy import TEXT_MODELS, VOICE_MODELS, EgressProxy, Refused
+from egress_proxy import EgressBudget, EgressProxy, Refused, TEXT_MODELS, VOICE_MODELS
 from profile_router import ProfileRouter
 from turn_shell import EventLog, JournalError, PrivacyFlag
 
@@ -75,7 +75,7 @@ def main():
             root / "profiles",
             identities=identities,
             profiles={"alice", "bob"},
-            proxy=EgressProxy(_metadata, forward),
+            proxy=EgressProxy(_metadata, forward, EgressBudget(cap_micros=1_000_000)),
         )
         alice = router.context("voice", "alice@example.com")
         alice_chat = router.context("telegram", "alice.chat@example.com")
@@ -134,6 +134,7 @@ def main():
         cloud = EgressProxy(
             lambda model: _metadata(model, retention=True, tag="cloud/retain"),
             cloud_forward,
+            EgressBudget(cap_micros=1_000_000),
         )
         cloud_code = None
         try:

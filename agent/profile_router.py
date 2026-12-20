@@ -24,6 +24,7 @@ from typing import Protocol
 import uuid
 
 from egress_proxy import EgressProxy, VOICE_MODELS, TEXT_MODELS
+from journal_checkpoint import genesis_for
 from turn_shell import EventLog, PrivacyFlag, State, Surface, TurnShell
 
 
@@ -129,7 +130,7 @@ class ProfileContext:
         with self._router._locks[self.profile]:
             path = self._router._root / self.profile / "events.jsonl"
             self._router._raw(self.profile, "events.jsonl")
-            EventLog(path).verify()
+            EventLog(path, genesis=genesis_for(path)).verify()
             raw = self._router._raw(self.profile, "events.jsonl")
             if raw is None:
                 raise IsolationError("missing_journal")
@@ -343,7 +344,7 @@ class ProfileRouter:
             shell.guard(generation)  # Fence again after metadata, before inference.
             return proxy.forward(wire)
 
-        guarded_proxy = EgressProxy(guarded_metadata, guarded_forward)
+        guarded_proxy = EgressProxy(guarded_metadata, guarded_forward, proxy.budget)
 
         def run():
             try:
@@ -400,7 +401,8 @@ class ProfileRouter:
         self._session(session)
         with self._locks[context.profile]:
             self._raw(context.profile, "events.jsonl")
-            shell = TurnShell(EventLog(self._root / context.profile / "events.jsonl"))
+            journal = self._root / context.profile / "events.jsonl"
+            shell = TurnShell(EventLog(journal, genesis=genesis_for(journal)))
             try:
                 generation = shell.start_turn(surface, privacy_flag=privacy_flag)
                 for state in (State.GATED, State.ADMITTED, State.THINKING):

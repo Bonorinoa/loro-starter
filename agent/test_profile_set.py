@@ -10,9 +10,14 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from egress_proxy import EgressProxy
+from egress_proxy import EgressBudget, EgressProxy
 from profile_router import ProfileRouter
 from turn_shell import PrivacyFlag
+
+
+def _egress_proxy(metadata, forward):
+    """Every proxy in these tests gets its own in-memory aggregate budget."""
+    return EgressProxy(metadata, forward, EgressBudget(cap_micros=10_000_000))
 
 
 class _Response(io.BytesIO):
@@ -40,7 +45,7 @@ class ProfileSetTests(unittest.TestCase):
             body = {"choices": [{"message": {"role": "assistant", "content": "synthetic answer"}}]}
             return _Response(json.dumps(body).encode())
 
-        return EgressProxy(_metadata, forward)
+        return _egress_proxy(_metadata, forward)
 
     def _router(self, identities, *, folder="profiles", **kwargs):
         root = Path(self.tmp.name).resolve() / folder

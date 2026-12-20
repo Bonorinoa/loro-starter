@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Exercise the documented complete synthetic assembly, not pseudocode snippets."""
 import os
 from pathlib import Path

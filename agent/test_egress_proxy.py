@@ -6,6 +6,7 @@ import copy
 import http.client
 import io
 import json
+import os
 import threading
 import unittest
 from http.client import HTTPMessage
@@ -27,12 +28,17 @@ def metadata_for(model, retention: object = False, status=0):
     )
 
 
+def unlimited_budget():
+    """A budget large enough for the policy-only tests (micros USD)."""
+    return proxy.EgressBudget(cap_micros=10**12)
+
+
 class EgressPolicyTests(unittest.TestCase):
     def test_approved_request_pins_exact_endpoint_and_strict_flags(self):
         metadata = Mock(return_value=metadata_for(VOICE))
         response = object()
         forward = Mock(return_value=response)
-        core = proxy.EgressProxy(metadata, forward)
+        core = proxy.EgressProxy(metadata, forward, unlimited_budget())
         payload = {"model": VOICE, "messages": [{"role": "user", "content": "Synthetic"}], "stream": True}
         self.assertIs(core.open("voice", payload), response)
         metadata.assert_called_once_with(VOICE)
@@ -51,7 +57,7 @@ class EgressPolicyTests(unittest.TestCase):
             for model in models:
                 with self.subTest(tier=tier, model=model):
                     forward = Mock(return_value=object())
-                    core = proxy.EgressProxy(Mock(return_value=metadata_for(model)), forward)
+                    core = proxy.EgressProxy(Mock(return_value=metadata_for(model)), forward, unlimited_budget())
                     core.open(tier, {"model": model, "messages": []})
                     forward.assert_called_once()
                     forward.reset_mock()
@@ -65,7 +71,7 @@ class EgressPolicyTests(unittest.TestCase):
         opener.open.side_effect = [SyntheticResponse(json.dumps(metadata_for(VOICE)[0]).encode()),
                                   TimeoutError("synthetic metadata outage")]
         transport = proxy.OpenRouterTransport("synthetic-key", opener=opener)
-        core = proxy.EgressProxy(transport.metadata, transport.forward)
+        core = proxy.EgressProxy(transport.metadata, transport.forward, unlimited_budget())
         with self.assertRaises(proxy.Refused):
             core.open("voice", {"model": VOICE, "messages": []})
         self.assertEqual([call.args[0].get_method() for call in opener.open.call_args_list],
@@ -74,7 +80,7 @@ class EgressPolicyTests(unittest.TestCase):
     def test_non_allowlisted_model_never_reaches_transport(self):
         metadata = Mock()
         forward = Mock()
-        core = proxy.EgressProxy(metadata, forward)
+        core = proxy.EgressProxy(metadata, forward, unlimited_budget())
         with self.assertRaises(proxy.Refused):
             core.open("voice", {"model": "anthropic/not-allowed", "messages": []})
         metadata.assert_not_called()
@@ -85,7 +91,7 @@ class EgressPolicyTests(unittest.TestCase):
         for value in (True, None, "false", 0, [], {}):
             with self.subTest(retention=value):
                 forward = Mock()
-                core = proxy.EgressProxy(Mock(return_value=metadata_for(VOICE, value)), forward)
+                core = proxy.EgressProxy(Mock(return_value=metadata_for(VOICE, value)), forward, unlimited_budget())
                 with self.assertRaises(proxy.Refused):
                     core.open("voice", {"model": VOICE, "messages": []})
                 forward.assert_not_called()
@@ -93,7 +99,7 @@ class EgressPolicyTests(unittest.TestCase):
     def test_voice_exhaustion_never_falls_through_to_text(self):
         metadata = Mock(return_value=metadata_for(VOICE, status=-1))
         forward = Mock()
-        core = proxy.EgressProxy(metadata, forward)
+        core = proxy.EgressProxy(metadata, forward, unlimited_budget())
         with self.assertRaises(proxy.Refused):
             core.open("voice", {"model": VOICE, "messages": []})
         metadata.assert_called_once_with(VOICE)
@@ -107,7 +113,7 @@ class EgressPolicyTests(unittest.TestCase):
         for error in (TimeoutError("sensitive"), ValueError("sensitive"), RuntimeError("sensitive")):
             with self.subTest(error=type(error).__name__):
                 forward = Mock()
-                core = proxy.EgressProxy(Mock(side_effect=error), forward)
+                core = proxy.EgressProxy(Mock(side_effect=error), forward, unlimited_budget())
                 with self.assertRaisesRegex(proxy.Refused, "^policy_unavailable$"):
                     core.open("voice", {"model": VOICE, "messages": []})
                 forward.assert_not_called()
@@ -118,7 +124,7 @@ class EgressPolicyTests(unittest.TestCase):
                              ("plugins", [{"id": "web"}]), ("base_url", "https://evil.example")):
             with self.subTest(field=field):
                 forward = Mock()
-                core = proxy.EgressProxy(Mock(return_value=metadata_for(VOICE)), forward)
+                core = proxy.EgressProxy(Mock(return_value=metadata_for(VOICE)), forward, unlimited_budget())
                 with self.assertRaises(proxy.Refused):
                     core.open("voice", {"model": VOICE, "messages": [], field: value})
                 forward.assert_not_called()
@@ -138,7 +144,7 @@ class EgressPolicyTests(unittest.TestCase):
         for case in cases:
             with self.subTest(metadata=case):
                 forward = Mock()
-                core = proxy.EgressProxy(Mock(return_value=case), forward)
+                core = proxy.EgressProxy(Mock(return_value=case), forward, unlimited_budget())
                 with self.assertRaises(proxy.Refused):
                     core.open("voice", {"model": VOICE, "messages": []})
                 forward.assert_not_called()
@@ -155,7 +161,7 @@ class HttpBoundaryTests(unittest.TestCase):
     def setUp(self):
         self.metadata = Mock(side_effect=lambda model: metadata_for(model))
         self.forward = Mock(side_effect=lambda payload: SyntheticResponse(b'{"synthetic":true}'))
-        self.core = proxy.EgressProxy(self.metadata, self.forward)
+        self.core = proxy.EgressProxy(self.metadata, self.forward, unlimited_budget())
         self.server = proxy.make_server(self.core, {"voice": "v" * 32, "text": "t" * 32}, port=0)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -279,7 +285,7 @@ class OpenRouterTransportTests(unittest.TestCase):
                                   SyntheticResponse(json.dumps(zdr).encode()),
                                   SyntheticResponse(b"synthetic")]
         transport = proxy.OpenRouterTransport("synthetic-upstream-key", opener=opener)
-        core = proxy.EgressProxy(transport.metadata, transport.forward)
+        core = proxy.EgressProxy(transport.metadata, transport.forward, unlimited_budget())
         with core.open("voice", {"model": VOICE, "messages": []}) as response:
             self.assertEqual(response.read(), b"synthetic")
         calls = opener.open.call_args_list
@@ -318,6 +324,228 @@ class OpenRouterTransportTests(unittest.TestCase):
         self.assertIsNone(proxy.NoRedirect().redirect_request(
             Request("https://openrouter.ai"), io.BytesIO(), 307, "redirect", HTTPMessage(),
             "https://other.example"))
+
+
+class BudgetTests(unittest.TestCase):
+    """Aggregate reservation/exhaustion: refused before any upstream request."""
+
+    def make(self, budget, metadata=None, forward=None):
+        metadata = metadata or Mock(side_effect=lambda model: metadata_for(model))
+        forward = forward or Mock(side_effect=lambda payload: SyntheticResponse(b'{"synthetic":true}'))
+        return proxy.EgressProxy(metadata, forward, budget), metadata, forward
+
+    def test_601_request_run_is_refused_before_any_upstream_call(self):
+        budget = proxy.EgressBudget(cap_micros=100_000)  # in-memory synthetic cap
+        core, metadata, forward = self.make(budget)
+        payload = {"model": VOICE, "messages": [{"role": "user", "content": "synthetic"}],
+                   "max_tokens": 400}
+        forwarded = 0
+        for _ in range(601):
+            try:
+                core.open("voice", payload)
+                forwarded += 1
+            except proxy.Refused as exc:
+                self.assertEqual(str(exc), "budget_exhausted")
+                break
+        else:
+            self.fail("601 synthetic requests were all forwarded; no aggregate cap")
+        self.assertGreater(forwarded, 0)
+        self.assertLess(forwarded, 601)
+        self.assertEqual(metadata.call_count, forwarded)
+        self.assertEqual(forward.call_count, forwarded)
+        self.assertLessEqual(budget.spent_micros(), budget.cap_micros)
+
+    def test_absurd_max_tokens_is_refused_before_metadata_or_forward(self):
+        for field in ("max_tokens", "max_completion_tokens"):
+            for bad in (1_000_000, 401, 0, -1, 1.5, "400", True):
+                with self.subTest(field=field, bad=bad):
+                    budget = proxy.EgressBudget(cap_micros=10**12)
+                    core, metadata, forward = self.make(budget)
+                    with self.assertRaises(proxy.Refused) as ctx:
+                        core.open("voice", {"model": VOICE, "messages": [], field: bad})
+                    self.assertIn(str(ctx.exception), ("output_cap_refused", "invalid_max_tokens"))
+                    metadata.assert_not_called()
+                    forward.assert_not_called()
+                    self.assertEqual(budget.spent_micros(), 0)
+
+    def test_missing_max_tokens_is_bounded_in_the_forwarded_wire(self):
+        budget = proxy.EgressBudget(cap_micros=10**12)
+        core, _, forward = self.make(budget)
+        core.open("voice", {"model": VOICE, "messages": []})
+        self.assertEqual(forward.call_args.args[0]["max_tokens"], 400)
+        self.assertEqual(budget.spent_micros(), budget.estimate(
+            {"model": VOICE, "messages": []})[1])
+
+    def test_oversized_input_is_refused_before_upstream(self):
+        budget = proxy.EgressBudget(cap_micros=10**12, max_input_tokens=100)
+        core, metadata, forward = self.make(budget)
+        with self.assertRaisesRegex(proxy.Refused, "^input_cap_refused$"):
+            core.open("voice", {"model": VOICE, "messages": [
+                {"role": "user", "content": "x" * 5000}]})
+        metadata.assert_not_called()
+        forward.assert_not_called()
+
+    def test_per_request_reservation_uses_worst_case_tokens(self):
+        budget = proxy.EgressBudget(cap_micros=10**12)
+        wire, micros = budget.estimate({"model": VOICE, "messages": [{"role": "user", "content": "hi"}],
+                                        "max_tokens": 5})
+        self.assertEqual(wire["max_tokens"], 5)
+        # 45 prompt chars -> 15 worst-case input tokens (ceil 15*0.30) = 5 micros;
+        # 5 output tokens -> ceil(5*1.20) = 6 micros.
+        self.assertEqual(micros, 11)
+
+    def test_policy_refusal_releases_the_reservation(self):
+        budget = proxy.EgressBudget(cap_micros=10_000)
+        core, _, forward = self.make(budget, metadata=Mock(side_effect=RuntimeError("outage")))
+        with self.assertRaises(proxy.Refused):
+            core.open("voice", {"model": VOICE, "messages": []})
+        self.assertEqual(budget.spent_micros(), 0)
+        metadata = Mock(return_value=metadata_for(VOICE))
+        core2, _, _ = self.make(budget, metadata=metadata)
+        core2.open("voice", {"model": VOICE, "messages": []})
+        self.assertGreater(budget.spent_micros(), 0)
+
+    def test_forward_exception_keeps_the_reservation(self):
+        budget = proxy.EgressBudget(cap_micros=10_000)
+        core, _, forward = self.make(budget, forward=Mock(side_effect=TimeoutError("down")))
+        with self.assertRaises(TimeoutError):
+            core.open("voice", {"model": VOICE, "messages": []})
+        self.assertGreater(budget.spent_micros(), 0)
+
+    def test_ledger_persists_across_instances_and_resets_with_the_window(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "egress_budget.json")
+            dec = 1_793_000_000  # 2026-10-26 UTC
+            jan = 1_800_000_000  # 2027-01-15 UTC
+            clock = Mock(return_value=dec)
+            first = proxy.EgressBudget(cap_micros=1_000, path=path, clock=clock)
+            first.reserve(600)
+            second = proxy.EgressBudget(cap_micros=1_000, path=path, clock=clock)
+            with self.assertRaisesRegex(proxy.Refused, "^budget_exhausted$"):
+                second.reserve(500)
+            second.reserve(400)
+            self.assertEqual(second.spent_micros(), 1_000)
+            clock.return_value = jan
+            next_month = proxy.EgressBudget(cap_micros=1_000, path=path, clock=clock)
+            self.assertEqual(next_month.spent_micros(), 0)
+            next_month.reserve(1_000)
+            self.assertEqual(next_month.spent_micros(), 1_000)
+            self.assertEqual(oct(os.stat(path).st_mode & 0o777), oct(0o600))
+
+    def test_window_keys_and_backward_clock_fail_closed(self):
+        import tempfile
+        b = proxy.EgressBudget(cap_micros=10, window="hour")
+        self.assertEqual(b.window_key(1_793_000_000), "2026-10-26T07")
+        b = proxy.EgressBudget(cap_micros=10, window="day")
+        self.assertEqual(b.window_key(1_793_000_000), "2026-10-26")
+        b = proxy.EgressBudget(cap_micros=10, window="month")
+        self.assertEqual(b.window_key(1_793_000_000), "2026-10")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "ledger.json")
+            clock = Mock(return_value=1_800_000_000)
+            proxy.EgressBudget(cap_micros=1_000, path=path, clock=clock).reserve(10)
+            clock.return_value = 1_793_000_000  # time moved backwards
+            backward = proxy.EgressBudget(cap_micros=1_000, path=path, clock=clock)
+            with self.assertRaisesRegex(proxy.Refused, "^budget_unavailable$"):
+                backward.reserve(10)
+
+    def test_concurrent_reservations_never_exceed_the_cap(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "ledger.json")
+            budget = proxy.EgressBudget(cap_micros=1_000, path=path)
+            results = []
+            lock = threading.Lock()
+
+            def worker():
+                try:
+                    budget.reserve(100)
+                    value = True
+                except proxy.Refused:
+                    value = False
+                with lock:
+                    results.append(value)
+
+            threads = [threading.Thread(target=worker) for _ in range(20)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=5)
+            self.assertEqual(results.count(True), 10)
+            self.assertEqual(budget.spent_micros(), 1_000)
+
+    def test_corrupt_or_unreachable_ledger_fails_closed(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "ledger.json")
+            with open(path, "w") as fh:
+                fh.write("{not json")
+            budget = proxy.EgressBudget(cap_micros=10**6, path=path)
+            core, metadata, forward = self.make(budget)
+            with self.assertRaisesRegex(proxy.Refused, "^budget_unavailable$"):
+                core.open("voice", {"model": VOICE, "messages": []})
+            metadata.assert_not_called()
+            forward.assert_not_called()
+            missing_dir = proxy.EgressBudget(cap_micros=10**6,
+                                             path=os.path.join(tmp, "nope", "ledger.json"))
+            with self.assertRaisesRegex(proxy.Refused, "^budget_unavailable$"):
+                missing_dir.reserve(1)
+
+    def test_config_carries_cap_value_and_reset_window(self):
+        budget = proxy.EgressBudget.from_env({
+            "LORO_EGRESS_BUDGET_USD": "2.93",
+            "LORO_EGRESS_BUDGET_WINDOW": "month",
+            "LORO_EGRESS_BUDGET_LEDGER": "/tmp/x/egress_budget.json",
+        })
+        self.assertEqual(budget.cap_micros, 2_930_000)
+        self.assertEqual(budget.window, "month")
+        self.assertEqual(budget.path, "/tmp/x/egress_budget.json")
+        self.assertEqual(proxy.EgressBudget.from_env(
+            {"LORO_EGRESS_BUDGET_USD": "15"}).window, "month")
+        for env, error in (
+            ({}, "missing_budget"),
+            ({"LORO_EGRESS_BUDGET_USD": "nan"}, "bad_budget_usd"),
+            ({"LORO_EGRESS_BUDGET_USD": "-1"}, "bad_budget_usd"),
+            ({"LORO_EGRESS_BUDGET_USD": "2.93", "LORO_EGRESS_BUDGET_WINDOW": "week"}, "bad_window"),
+            ({"LORO_EGRESS_BUDGET_USD": "2.93", "LORO_EGRESS_PRICE_IN_USD_PER_M": "0"}, "bad_price"),
+            ({"LORO_EGRESS_BUDGET_USD": "2.93", "LORO_EGRESS_MAX_OUTPUT_TOKENS": "0"}, "bad_max_tokens"),
+        ):
+            with self.subTest(env=env):
+                with self.assertRaisesRegex(ValueError, error):
+                    proxy.EgressBudget.from_env(env)
+
+    def test_startup_refuses_when_budget_config_is_missing(self):
+        from unittest.mock import patch
+        env = {"OPENROUTER_API_KEY": "synthetic-key"}
+        with patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(SystemExit) as ctx:
+                proxy.main([])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_http_budget_exhaustion_is_403_with_zero_model_posts(self):
+        budget = proxy.EgressBudget(cap_micros=0)
+        core, metadata, forward = self.make(budget)
+        server = proxy.make_server(core, {"voice": "v" * 32, "text": "t" * 32}, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=2)
+            connection.request("POST", "/voice/v1/chat/completions",
+                               json.dumps({"model": VOICE, "messages": []}).encode(),
+                               {"Authorization": "Bearer " + "v" * 32,
+                                "Content-Type": "application/json"})
+            response = connection.getresponse()
+            body = response.read()
+            connection.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+        self.assertEqual(response.status, 403)
+        self.assertEqual(json.loads(body)["error"]["code"], "policy_refused")
+        metadata.assert_not_called()
+        forward.assert_not_called()
 
 
 if __name__ == "__main__":

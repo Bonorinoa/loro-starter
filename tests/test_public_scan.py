@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Repository scanner regressions; all credentials below are synthetic."""
 import os
 from pathlib import Path

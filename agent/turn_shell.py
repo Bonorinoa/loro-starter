@@ -1,11 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Licensed under the Apache License, Version 2.0. See the repository LICENSE.
 # Experimental standalone component. Not a unified Hermes runtime.
-"""Deterministic, stdlib-only turn lifecycle. No backend or network imports.
-
-Experimental standalone component, not a unified Hermes runtime. The journal
-is metadata-only and tamper-evident, not immutable.
-"""
+"""Deterministic, stdlib-only turn lifecycle. No backend or network imports."""
 from __future__ import annotations
 
 import fcntl
@@ -101,8 +97,14 @@ class EventLog:
 
     MAX_RECORD_BYTES = 4096
 
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, *, genesis: str | None = None):
         self.path = Path(path)
+        # Chain start of this segment: zeros for the first segment, or the sealed
+        # head of the previous segment after rotation (journal_checkpoint.genesis_for).
+        if genesis is not None and (not isinstance(genesis, str) or len(genesis) != 64
+                                    or any(c not in "0123456789abcdef" for c in genesis)):
+            raise ValueError("genesis must be a 64-hex digest")
+        self.genesis = genesis or "0" * 64
         self._lock = threading.Lock()
 
     @staticmethod
@@ -110,19 +112,31 @@ class EventLog:
         return json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
     def _open(self):
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
-                     | os.O_NONBLOCK, 0o600)
-        try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise JournalError("journal must be a regular file")
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            return fd
-        except BaseException:
-            os.close(fd)
-            raise
+        # Rotation (journal_checkpoint.seal) renames/unlinks under the same lock;
+        # a writer that opened the old path must not append to the sealed inode.
+        for _ in range(8):
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+                         | os.O_NONBLOCK, 0o600)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise JournalError("journal must be a regular file")
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                try:
+                    current = os.stat(self.path, follow_symlinks=False)
+                except FileNotFoundError:
+                    current = None
+                held = os.fstat(fd)
+                if current is None or (current.st_dev, current.st_ino) != (held.st_dev, held.st_ino):
+                    os.close(fd)
+                    continue
+                return fd
+            except BaseException:
+                os.close(fd)
+                raise
+        raise JournalError("journal path unstable")
 
     def _scan(self, fd):
-        previous = "0" * 64
+        previous = self.genesis
         count = 0
         os.lseek(fd, 0, os.SEEK_SET)
         with os.fdopen(os.dup(fd), "rb") as stream:
