@@ -8,10 +8,15 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from egress_proxy import EgressProxy, VOICE_MODELS, TEXT_MODELS
+from egress_proxy import EgressBudget, EgressProxy, VOICE_MODELS, TEXT_MODELS
 
 from profile_router import ProfileRouter
 from turn_shell import PrivacyFlag
+
+
+def _egress_proxy(metadata, forward):
+    """Every proxy in these tests gets its own in-memory aggregate budget."""
+    return EgressProxy(metadata, forward, EgressBudget(cap_micros=10_000_000))
 
 
 IDENTITIES = {("voice", "alice@example.com"): "alice", ("telegram", "alice.chat@example.com"): "alice",
@@ -39,7 +44,7 @@ class ProfileRouterTests(unittest.TestCase):
 
     def router(self, **kwargs):
         return ProfileRouter(Path(self.tmp.name).resolve() / "profiles", identities=IDENTITIES,
-                             proxy=EgressProxy(metadata, self.forward), **kwargs)
+                             proxy=_egress_proxy(metadata, self.forward), **kwargs)
 
     def test_voice_and_telegram_converge_on_memory_and_real_egress_policy(self):
         router = self.router()
@@ -113,7 +118,7 @@ class ProfileRouterTests(unittest.TestCase):
         def unavailable(model):
             seen.append(model)
             return ({"data": {"id": model, "endpoints": []}}, {"data": []})
-        router._proxy = EgressProxy(unavailable, self.forward)
+        router._proxy = _egress_proxy(unavailable, self.forward)
         with self.assertRaises(BackendUnavailable):
             router.voice("bob@example.com", "synthetic secret", privacy_flag=PrivacyFlag.STANDARD)
         self.assertEqual(seen, [VOICE_MODELS[0]])
@@ -147,7 +152,7 @@ class ProfileRouterTests(unittest.TestCase):
             else:
                 message = {"role": "assistant", "content": "synthetic grounded answer"}
             return Response(json.dumps({"choices": [{"message": message}]}).encode())
-        router._proxy = EgressProxy(metadata, tool_forward)
+        router._proxy = _egress_proxy(metadata, tool_forward)
         for principal, own, other in [("alice@example.com", "alice", "bob"),
                                       ("bob@example.com", "bob", "alice")]:
             self.wires.clear()
@@ -215,7 +220,7 @@ class ProfileRouterTests(unittest.TestCase):
             finished.set()
             return self.forward(wire)
         router = self.router()
-        router._proxy = EgressProxy(metadata, blocked)
+        router._proxy = _egress_proxy(metadata, blocked)
         outcome = []
         def invoke():
             try:
@@ -245,7 +250,7 @@ class ProfileRouterTests(unittest.TestCase):
             return Response(json.dumps({"choices": [{"message": {"content": None, "tool_calls": [
                 {"id": "cross", "function": {"name": "memory_read", "arguments": '{"profile":"bob"}'}}
             ]}}]}).encode())
-        router._proxy = EgressProxy(metadata, malicious)
+        router._proxy = _egress_proxy(metadata, malicious)
         with self.assertRaises(BackendUnavailable):
             router.voice("alice@example.com", "attempt fixture", privacy_flag=PrivacyFlag.STANDARD)
         self.assertEqual(len(self.wires), 1)
@@ -277,7 +282,7 @@ class ProfileRouterTests(unittest.TestCase):
         router = self.router()
         def unavailable(wire):
             raise RuntimeError("provider credential fixture must never escape")
-        router._proxy = EgressProxy(metadata, unavailable)
+        router._proxy = _egress_proxy(metadata, unavailable)
         with self.assertRaisesRegex(BackendUnavailable, "^backend_unavailable$"):
             router.telegram("alice.chat@example.com", "fixture", privacy_flag=PrivacyFlag.STANDARD)
         def runaway(wire):
@@ -285,7 +290,7 @@ class ProfileRouterTests(unittest.TestCase):
             return Response(json.dumps({"choices": [{"message": {"content": None, "tool_calls": [
                 {"id": "again", "function": {"name": "memory_read", "arguments": '{}'}}
             ]}}]}).encode())
-        router._proxy = EgressProxy(metadata, runaway)
+        router._proxy = _egress_proxy(metadata, runaway)
         with self.assertRaises(BackendUnavailable):
             router.voice("alice@example.com", "fixture", privacy_flag=PrivacyFlag.STANDARD)
         self.assertEqual(len(self.wires), 5)
@@ -310,7 +315,7 @@ class ProfileRouterTests(unittest.TestCase):
             release.wait(1)
             return metadata(model)
         router = self.router()
-        router._proxy = EgressProxy(blocked_metadata, self.forward)
+        router._proxy = _egress_proxy(blocked_metadata, self.forward)
         with patch("profile_router.TurnShell", ShortShell):
             with self.assertRaises(BackendUnavailable):
                 router.voice("alice@example.com", "fixture", privacy_flag=PrivacyFlag.STANDARD)
@@ -330,7 +335,7 @@ def smoke():
         return Response(json.dumps({"choices": [{"message": {"content": "synthetic answer"}}]}).encode())
     with tempfile.TemporaryDirectory() as directory:
         router = ProfileRouter(Path(directory).resolve() / "profiles", identities=IDENTITIES,
-                               proxy=EgressProxy(metadata, forward))
+                               proxy=_egress_proxy(metadata, forward))
         rows = []
         for voice_id, chat_id, profile in [("alice@example.com", "alice.chat@example.com", "alice"),
                                            ("bob@example.com", "bob.chat@example.com", "bob")]:

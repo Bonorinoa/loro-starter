@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Focused release-gate tests for independently identified mutation survivors."""
 import io
 import json
@@ -9,9 +10,14 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
-from egress_proxy import EgressProxy, TEXT_MODELS
+from egress_proxy import EgressBudget, EgressProxy, TEXT_MODELS
 from profile_router import BackendUnavailable, ProfileRouter
 from turn_shell import EventLog, JournalError, PrivacyFlag, TurnShell
+
+
+def _egress_proxy(metadata, forward):
+    """Every proxy in these tests gets its own in-memory aggregate budget."""
+    return EgressProxy(metadata, forward, EgressBudget(cap_micros=10_000_000))
 
 
 class ReleaseBoundaryTests(unittest.TestCase):
@@ -35,7 +41,7 @@ class ReleaseBoundaryTests(unittest.TestCase):
         eligible = [{"model_id": model, "tag": item["tag"], "safety_retention": False}
                     for item in endpoints]
         wires = []
-        proxy = EgressProxy(lambda _: ({"data": {"id": model, "endpoints": endpoints}},
+        proxy = _egress_proxy(lambda _: ({"data": {"id": model, "endpoints": endpoints}},
                                       {"data": eligible}), wires.append)
         proxy.open("text", {"model": model, "messages": []})
         self.assertEqual(wires[0]["provider"]["only"], ["alpha"])
@@ -71,7 +77,7 @@ class ReleaseBoundaryTests(unittest.TestCase):
 
         router = ProfileRouter(self.root / "profiles",
                                identities={("voice", "alice@example.com"): "alice"},
-                               proxy=EgressProxy(metadata, forward))
+                               proxy=_egress_proxy(metadata, forward))
         with patch("profile_router.TurnShell", CapturedShell):
             with self.assertRaises(BackendUnavailable):
                 router.voice("alice@example.com", "synthetic", privacy_flag=PrivacyFlag.STANDARD)

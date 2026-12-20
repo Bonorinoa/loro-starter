@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Conservative tip-of-tree publishing check, not a comprehensive secret audit.
 
 Scans tracked and non-ignored untracked files throughout a Git checkout.
